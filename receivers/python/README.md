@@ -1,6 +1,6 @@
 # Python reference receiver
 
-A minimal receiver for the Life Dashboard Protocol in one file, [receiver.py](receiver.py): Python 3.9 or newer, standard library only (`http.server`, `hmac`, `sqlite3`). It passes every case in [vectors/payloads.json](../../vectors/payloads.json) and is meant to be read and copied, not run in production as it is.
+A minimal receiver for the Life Dashboard Protocol in one file, [receiver.py](receiver.py): Python 3.11 or newer, standard library only (`http.server`, `hmac`, `sqlite3`). It passes every case in [vectors/payloads.json](../../vectors/payloads.json) and is meant to be read and copied, not run in production as it is.
 
 What it does with a POST:
 

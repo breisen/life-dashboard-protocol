@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A minimal Life Dashboard Protocol receiver. Python 3.9 or newer, standard library only.
+"""A minimal Life Dashboard Protocol receiver. Python 3.11 or newer, standard library only.
 
     export LIFE_DASHBOARD_SECRET=...   # or --secret, which other users on the machine can see in ps
     python3 receiver.py [--host 0.0.0.0] [--port 8765] [--db life-dashboard.db]
@@ -53,7 +53,7 @@ def newer(stored: int | None, seq: int | None) -> bool:
 
 
 def instant(text: object) -> float | None:
-    """Seconds since the epoch for an ISO 8601 time with Z or an offset and any fraction (3.9 has no Z)."""
+    """Seconds since the epoch for an ISO 8601 time with Z or an offset and any fraction."""
     match = re.fullmatch(r"(.+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text) if isinstance(text, str) else None
     if not match:
         return None

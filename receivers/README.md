@@ -4,7 +4,7 @@ Two small receivers that pass every case in [vectors/payloads.json](../vectors/p
 
 | | Runtime | Store |
 |---|---|---|
-| [python/](python/) | Python 3.9 or newer | SQLite |
+| [python/](python/) | Python 3.11 or newer | SQLite |
 | [typescript/](typescript/) | Node.js 22.18 or newer | Memory, or a JSON file |
 
 A receiver in another language is welcome on the same terms, see [CONTRIBUTING.md](../CONTRIBUTING.md#a-receiver-in-another-language).

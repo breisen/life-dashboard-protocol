@@ -26,7 +26,7 @@ The answer vectors in [vectors/answers/](vectors/answers/) go the other way: the
 
 ## Running the checks
 
-With Python 3.9 or newer and Node.js 22.18 or newer, from the root of the repository:
+With Python 3.11 or newer and Node.js 22.18 or newer, from the root of the repository:
 
 ```sh
 pip install -r vectors/requirements.txt -r receivers/python/requirements.txt

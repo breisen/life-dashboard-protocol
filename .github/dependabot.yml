@@ -14,7 +14,7 @@ updates:
           - "*"
 
   # jsonschema and rfc3339-validator for the schema checks, pytest for the Python receiver.
-  # The pins must keep installing on Python 3.9, the oldest the receiver promises.
+  # The pins must keep installing on Python 3.11, the oldest the receiver promises.
   - package-ecosystem: "pip"
     directories:
       - "/vectors"
