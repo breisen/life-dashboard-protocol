@@ -6,7 +6,9 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 ## [Unreleased]
 
-Nothing yet.
+### Clarified
+
+- The specification leads the apps: a field is released here before an app sends it, and both apps check that in CI against the schema of a release ([spec/README.md](spec/README.md#versioning), [CONTRIBUTING.md](CONTRIBUTING.md#how-the-specification-changes)). Until now the text said the specification followed the apps.
 
 ## [1.0.1] - 2026-12-04
 

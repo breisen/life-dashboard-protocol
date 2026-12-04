@@ -132,7 +132,7 @@ A minor version adds no requirement for receivers, except about a field it adds.
 
 The pairing link (`v`), the readings protocol (`writeback.protocol`), the signed body (`life_dashboard_signed`) and the answer key label (`life-dashboard-response-v1`) each carry a number of their own. A new value of one of them is a major version of this specification, unless the old value keeps working next to it.
 
-An app release that adds something to the wire comes with a minor version of this specification that describes it. That is the policy of this project; [CONTRIBUTING.md](../CONTRIBUTING.md) says how a change flows.
+A field reaches the wire only after a released version of this specification describes it: an addition is a minor version here first, and then an app release. Both apps check this in CI against the schema of a release. That is the policy of this project; [CONTRIBUTING.md](../CONTRIBUTING.md) says how a change flows.
 
 ### A later major version
 
@@ -162,7 +162,7 @@ Older versions of the apps send a subset of 1.0. [platforms.md](platforms.md#old
 ## Problems and changes
 
 - This text describes the apps. Where it differs from what an app at a listed version sends, the text is wrong. Open an issue at <https://github.com/owen282000/life-dashboard-protocol/issues> with the app version and, when you can, the request body with the health values replaced. It is fixed in a patch version.
-- A proposal for a field or a record type starts as an issue. It enters the specification in the minor version that goes with the app release that sends it.
+- A proposal for a field or a record type starts as an issue here. It enters the specification in a minor version, before an app sends it.
 - A security problem in the signature, pairing or answers: report it in private, as [SECURITY.md](../SECURITY.md) describes, not in an issue.
 - Every change to `spec/`, `schema/` or `vectors/` adds a line to [CHANGELOG.md](../CHANGELOG.md).
 
