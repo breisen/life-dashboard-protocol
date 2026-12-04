@@ -1,6 +1,6 @@
 # Payload
 
-The body of a request: one JSON object. This page lists every key, its type and its unit. What a receiver does with them is in [behaviour.md](behaviour.md), where the two apps differ is in [platforms.md](platforms.md), and [payload.schema.json](../schema/payload.schema.json) is the same information for a machine.
+The body of a request: one JSON object. This page lists every key, its type and its unit. What a receiver does with them is in [behaviour.md](behaviour.md), the requirements are numbered in [Conformance](README.md#conformance), where the two apps differ is in [platforms.md](platforms.md), and [payload.schema.json](../schema/payload.schema.json) is the same information for a machine.
 
 ## Contents
 
@@ -61,28 +61,28 @@ An iPhone sends the same shape with `"source": "healthkit_ios"` and without `_di
 
 ## Kinds of request
 
-Every request is one of these. Check in this order:
+A request is one of these. The table is for reading a body; a receiver does not have to tell them apart. It stores nothing when `test` is `true` or the body is a heartbeat (R6), and otherwise applies whatever the payload carries.
 
-| Kind | How to recognize it | Store it? |
+| Kind | How to recognise it | Store it? |
 |---|---|---|
 | Test ping | `"test": true` | No |
 | Screen Time payload | `"source": "screen_time"` | Yes, see [Screen Time payload](#screen-time-payload) |
-| Backfill payload | `"backfill": true` | Yes, like a sync payload, see [Backfill fields](#backfill-fields) |
+| Backfill payload | `"backfill": true` | Yes, like a sync payload, see [Backfill fields](#backfill-fields). The payload of an empty window has no record arrays |
 | Sync payload | `source` is `health_connect` or `healthkit_ios`, with record arrays | Yes |
 | Deletion payload | The same `source`, with `deleted_records`, `deletions_unavailable` or `records_outside_window` and no record arrays | Apply the deletions |
-| Heartbeat | Only `timestamp`, `app_version`, `source` and `writeback` | No, see [Test ping and heartbeat](#test-ping-and-heartbeat) |
+| Heartbeat | Only `timestamp`, `app_version`, `source` and `writeback` (Android) | No, see [Test ping and heartbeat](#test-ping-and-heartbeat) |
 
 ## Top-level fields
 
 | Field | Type | Present |
 |---|---|---|
 | `timestamp` | date-time | Always: when the payload was built |
-| `app_version` | string | Always: the sending app's version, such as `"1.36.0"` |
+| `app_version` | string | Always, except on a test ping from Android before 1.22.0: the sending app's version, such as `"1.36.0"` |
 | `source` | string | Always: `health_connect` (Android, health data), `healthkit_ios` (iOS, health data) or `screen_time` (Android, screen time) |
 | `timezone` | string | Sync, deletion, backfill and Screen Time payloads: the phone's IANA time zone when the payload was built, such as `"Europe/Amsterdam"` |
 | `sequence` | integer | Sync, deletion, backfill and Screen Time payloads: a counter per install that only goes up, see [behaviour.md](behaviour.md#sequence-and-ordering) |
 | One key per [record type](#record-types) | array | Only when it holds at least one record |
-| `daily_totals` | array | Sync and backfill payloads with records, unless the user switched it off: [Daily totals](#daily-totals) |
+| `daily_totals` | array | Sync payloads with records, and backfill payloads, when there are totals and the user did not switch them off: [Daily totals](#daily-totals) |
 | `_resolutions` | object | When a series is sent as buckets: [Buckets](#buckets) |
 | `deleted_records` | array | When records were deleted: [Deleted records](#deleted-records) |
 | `deletions_unavailable` | array of strings | When the payload cannot vouch for the deletions of some types |
@@ -90,22 +90,25 @@ Every request is one of these. Check in this order:
 | `backfill`, `window_start`, `window_end`, `window_complete` | | Backfill payloads only: [Backfill fields](#backfill-fields) |
 | `device`, `app_filter`, `screen_time` | | Screen Time payloads only |
 | `test`, `message` | | Test pings only |
-| `writeback` | object | Test pings, heartbeats, and Android payloads to a receiver that implements the [signed answer](answers.md) |
-| `_diagnostics` | object | Android health payloads with records: [Diagnostics](#diagnostics) |
+| `writeback` | object | Test pings, heartbeats, and Android health payloads to the Receive address of the [signed answer](answers.md) |
+| `_diagnostics` | object | Android health payloads with records, and the payload of an empty backfill window: [Diagnostics](#diagnostics) |
+| `protocol` | string | Never sent by 1.x apps. A body of a later major version carries it, such as `"2.0"`: see [A later major version](README.md#a-later-major-version) |
 
-`timestamp`, `app_version` and `source` are the only fields every request has. A receiver MUST ignore a top-level key it does not know.
+`timestamp` and `source` are the only fields every request has, and `app_version` every request of a current app. A top-level key a receiver does not know is ignored (R4).
 
 ## Conventions
 
 **Absent, not empty.** A field without a value is left out. The apps do not send `null` for a missing value (the exception is inside `_diagnostics`) and do not send an empty record array. A missing field means unknown, never 0.
 
-**Times.** Every time is an instant in UTC, in ISO 8601 with `Z`: `2026-12-01T06:12:00Z`. Android can add a fraction of 3, 6 or 9 digits (`2026-12-01T08:41:17.203Z`); iOS sends whole seconds. Use a parser that accepts all of these. The one time that is not written in UTC is `slots[].start` in a [Screen Time payload](#screen-time-payload), which carries the phone's offset.
+**Times.** Every time is an instant in UTC, in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) form with `Z`: `2026-12-01T06:12:00Z` (S5). Android can add a fraction of 3, 6 or 9 digits (`2026-12-01T08:41:17.203Z`); iOS sends whole seconds. Use a parser that accepts all of these. In JavaScript, `Date.parse` does. In Python before 3.11, replace a trailing `Z` with `+00:00` and cut the fraction to 6 digits before `datetime.fromisoformat`. The one time that is not written in UTC is `slots[].start` in a [Screen Time payload](#screen-time-payload), which carries the phone's offset.
+
+On iOS, `duration_seconds` is computed from the exact times before they are cut to whole seconds, so it can differ by one second from `end_time` minus `start_time` as written.
 
 - A record over a period has `start_time` and `end_time`.
 - A record at one moment has `time`.
 - A sleep session has `session_end_time` and `duration_seconds`. It started at `session_end_time` minus `duration_seconds`.
 
-**Dates.** A `date` is a local day on the phone as `YYYY-MM-DD`, in the zone named by `timezone`.
+**Dates.** A `date` is a local day as `YYYY-MM-DD`. iOS cuts days in the phone's zone at the moment the payload was built, the zone named by `timezone`, also for the earlier days in the payload. Android asks Health Connect for local days, and Health Connect places each record by the UTC offset the record was written with; that is the zone of `timezone` unless the user travelled or a record came from a device in another zone. A record that crosses midnight counts in both days, in proportion, on both platforms, so a day's total is not the sum of the records whose `start_time` falls on that date. The exception is `screen_time[].date`, see [Screen Time payload](#screen-time-payload).
 
 **Numbers.** A field listed as integer is a JSON integer. A field listed as number is a decimal. Android always writes it with a decimal point (`75.0`, `1840.0`), and very small or large values can come in exponent notation (`1.0E-4`). iOS rounds to a fixed number of decimals per field and drops trailing zeros, so `97.0` arrives as `97`. Read every number field as a float.
 
@@ -117,8 +120,8 @@ A record type is a top-level key that holds an array of records. Every record ca
 
 | Field | Type | Meaning |
 |---|---|---|
-| `uuid` | string | The record's stable id. The same record keeps its `uuid` every time it is sent. A receiver MUST key stored records on it, per record type |
-| `source` | string | What wrote the record. Android: the package name of the app that wrote it to Health Connect, such as `com.fitbit.FitbitMobile`. iOS: the name Apple Health gives the app or device, such as `Apple Watch` |
+| `uuid` | string | The record's stable id. The same record keeps its `uuid` every time it is sent (S3). A receiver that stores records keys them on it, per record type (R7). Absent on records from app versions before Android 1.6.0 and iOS 1.1.0, see [behaviour.md](behaviour.md#records-and-uuid) |
+| `source` | string | What wrote the record. Android: the package name of the app that wrote it to Health Connect, such as `com.fitbit.FitbitMobile`. iOS: the name Apple Health shows for the app or device, such as `Apple Watch`. On iOS that name is not a stable id: it changes when the user renames a device, and often holds the owner's name. Compare it within one night or one payload, not across months, and treat it as personal data |
 | `metadata` | object | Android only, and only when the user switched it on: [Record metadata](#record-metadata) |
 
 The examples below leave these out unless they matter.
@@ -185,7 +188,7 @@ On iOS every sample has a `uuid` of its own. `activity_rings` is the one record 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `type` | string | Android: Health Connect's [exercise type constant](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSessionRecord) as a string of digits, `"56"` for running. iOS: the HealthKit activity in snake_case, `"running"` |
+| `type` | string | Android: Health Connect's [exercise type constant](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSessionRecord) as a string of digits, `"56"` for running. iOS: the HealthKit activity in snake_case, `"running"`. Every value is listed in [exercise-types.md](exercise-types.md) |
 | `name` | string | Android: Health Connect's name for that constant in lower case, such as `"running"` or `"strength_training"`. Left out for a constant the app does not know |
 | `title` | string | Android: what the user or the recording app called the session. Left out when there is none |
 | `duration_seconds` | integer | `end_time` minus `start_time`, pauses included |
@@ -194,7 +197,9 @@ On iOS every sample has a `uuid` of its own. `activity_rings` is the one record 
 | `segments` | array | Android: the exercises or sets inside the session, each with `type` (Health Connect's [segment constant](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSegment) as a string of digits), `start_time`, `end_time` and optional `repetitions`. Left out when the recording app wrote none |
 | `laps` | array | Android: the laps, each with `start_time`, `end_time` and optional `meters`. Left out when there are none |
 
-`kcal` and `meters` are left out when the session has no such figure and when the user does not send active calories or distance at all. Read a missing one as unknown.
+`kcal` and `meters` are left out when the session has no such figure, when the figure is 0, when the user does not send active calories or distance, and on Android when the app ran out of time to ask for them in that sync. Read a missing one as unknown: when a stored copy of the same `uuid` has the figure, keep it.
+
+For one activity name across platforms, use `name` on Android and `type` on iOS, then map them with the table in [exercise-types.md](exercise-types.md).
 
 #### Planned exercise
 
@@ -317,7 +322,7 @@ Only `date` is always there. A ring without a goal and without progress is left 
 ]
 ```
 
-This session started at 22:30 UTC on 30 November: `session_end_time` minus `duration_seconds`. `duration_seconds` is the length of the whole session, not the time asleep; add up the stages for that.
+This session started at 22:30 UTC on 30 November: `session_end_time` minus `duration_seconds`. `duration_seconds` is the length of the whole session, not the time asleep. Stages can overlap, on iOS between sources and with `in_bed`, so do not add them up as they come: [behaviour.md](behaviour.md#sleep) says how to count each moment once. A night belongs to the local day it ends on, its wake date.
 
 Each stage has `stage`, `start_time`, `end_time` and `duration_seconds`.
 
@@ -370,9 +375,11 @@ Both apps send all of these.
 | `basal_body_temperature` | `celsius` number | instant |
 
 ```json
-"menstruation_flow": [ { "flow": "medium", "time": "2026-12-01T00:00:00Z" } ],
+"menstruation_flow": [ { "flow": "medium", "time": "2026-11-30T23:00:00Z" } ],
 "ovulation_test": [ { "result": "positive", "time": "2026-12-01T08:00:00Z" } ]
 ```
+
+Flow, intermenstrual bleeding, ovulation tests and cervical mucus are usually logged for a day, and then arrive as that day's local midnight in UTC: the flow above is for 1 December in Amsterdam. Take the day in the zone of `timezone`, or of `metadata.zone_offset` on Android when present, never the UTC date.
 
 ## Daily totals
 
@@ -387,7 +394,7 @@ Phone and watch often both record the same steps, so adding up the raw records c
 
 | Field | Type | Sent by |
 |---|---|---|
-| `date` | date | A, I. The phone's local day, midnight to midnight. Always present |
+| `date` | date | A, I. A local day, midnight to midnight, see [Conventions](#conventions). Always present |
 | `steps` | integer | A, I |
 | `distance_meters` | number, meters | A, I |
 | `active_calories` | number, kcal | A, I |
@@ -399,10 +406,10 @@ Phone and watch often both record the same steps, so adding up the raw records c
 
 - A sync carries today and the two days before. Today's entry is a running total up to the moment of the sync.
 - Only the types the user sends appear. A field without data for the day is left out, and so is a day without any field.
-- Every payload of one sync carries the same `daily_totals`. A deletion payload and a heartbeat carry none.
+- Every payload of one sync carries the same `daily_totals`. On iOS, a payload that waited in the outbox lacks the entry for the day it was built on, which was still growing. A deletion payload and a heartbeat carry none.
 - A backfill payload carries the days of its window, see [Backfill fields](#backfill-fields).
 
-Use `daily_totals` for totals per day and the records for detail.
+Use `daily_totals` for totals per day and the records for detail. How to merge a day that comes again, field by field, is in [behaviour.md](behaviour.md#daily-totals).
 
 ## Buckets
 
@@ -477,9 +484,9 @@ A backfill sends past data in windows of 72 hours, oldest first. Its payloads ar
 |---|---|---|
 | `backfill` | `true` | Marks a backfill payload |
 | `window_start`, `window_end` | date-time | The window this payload belongs to. Bounds fall at the time of day the backfill started, not at midnight. The last window can be shorter |
-| `window_complete` | boolean | `true` on the last payload of a window when every record the phone holds for that window has now been sent. Always `false` from iOS |
+| `window_complete` | boolean | `true` on the last payload of a window when every record the phone holds for that window, of every type the window read, has now been sent. Always `false` from iOS |
 
-A window with many records is split over several payloads, all with the same `window_start` and `window_end`. A backfill payload carries `sequence` like any other, and `daily_totals` for the days of its window. What a receiver may conclude from `window_complete` is in [behaviour.md](behaviour.md#backfill).
+A window with many records is split over several payloads, all with the same `window_start` and `window_end`, up to 400 on Android. A backfill payload carries `sequence` like any other, and `daily_totals` for the days its window touches. What a receiver may conclude from `window_complete` is in [behaviour.md](behaviour.md#backfill).
 
 ## Record metadata
 
@@ -558,7 +565,7 @@ Minutes are foreground time. The launcher and the system UI are left out. An app
 
 A test ping proves that the URL and the secret work. It is described in [transport.md](transport.md#test-ping): `"test": true`, `message`, `timestamp`, `app_version`, `source` and `writeback`, and nothing to store.
 
-A heartbeat is the request an Android phone makes to a receiver that implements the [signed answer](answers.md) when a sync has nothing to send:
+A heartbeat is the request an Android phone with Receive switched on makes to the Receive address of the [signed answer](answers.md) when a sync has nothing to send, and to ask for more readings:
 
 ```json
 {
@@ -569,11 +576,11 @@ A heartbeat is the request an Android phone makes to a receiver that implements 
 }
 ```
 
-It has no records, no `sequence` and no `timezone`. A receiver that does not implement answers never gets one, and ignores `writeback` wherever it appears.
+It has no records, no `sequence` and no `timezone`. Android sends it only to the Receive address ([answers.md](answers.md#what-the-app-asks-for)), which it picks by the shape of the URL, so a receiver at such an address gets heartbeats whether or not it implements answers. A receiver stores nothing from a heartbeat (R6) and ignores `writeback` wherever it appears unless it implements answers.
 
 ## Diagnostics
 
-Android only. A health payload with records, and the payload of an empty backfill window, carries `_diagnostics`: per payload key, what Health Connect returned for the types this payload read. It is there to explain a payload that holds less than expected. A receiver MAY ignore it.
+Android only. A health payload with records, and the payload of an empty backfill window, carries `_diagnostics`: per payload key, what Health Connect returned for the types this payload read. It is there to explain a payload that holds less than expected. Its keys also say which types a backfill window read, which a receiver that reconciles deletions needs ([behaviour.md](behaviour.md#backfill)). Otherwise a receiver MAY ignore it; its contents are not covered by the version.
 
 | Field | Meaning |
 |---|---|

@@ -1,16 +1,9 @@
 # Projects that use the protocol
 
-## Senders
+The Life Dashboard apps and receivers are listed in the [README](README.md#implementations). This page is for everything else.
 
-- [Life Dashboard for Android](https://github.com/owen282000/life-dashboard-companion-app), Health Connect and screen time
-- [Life Dashboard for iPhone](https://github.com/owen282000/life-dashboard-companion-app-ios), Apple Health
+Anything that receives the payload or makes a pairing link counts: an app, a script, a workflow, a dashboard. It does not have to be open source, finished or large. Add a row with a pull request, and put the topic `life-dashboard-protocol` on your repository so it shows up in GitHub's list as well.
 
-## Receivers
-
-- [Life Dashboard for Home Assistant](https://github.com/owen282000/life-dashboard-ha), sensors and long-term statistics in Home Assistant
-- [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack), Postgres and Grafana
-- The [reference receivers](receivers/) in this repository, in Python and TypeScript
-
-## Built on it
-
-Projects by others that receive the payload or use the pairing link. Add yours with a pull request: one line with a link and what it does.
+| Project | What it does with the data | Since |
+|---|---|---|
+| *Yours* | | |

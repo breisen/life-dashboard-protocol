@@ -1,6 +1,6 @@
 """Runs every case of vectors/payloads.json against receiver.py over real HTTP.
 
-    pip install pytest
+    pip install -r receivers/python/requirements.txt
     pytest receivers/python
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
+import http.client
 import json
 import threading
 import urllib.error
@@ -17,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from receiver import Receiver, Store
+from receiver import MAX_BODY, Receiver, Store
 
 VECTORS_DIR = Path(__file__).resolve().parents[2] / "vectors"
 CASES = json.loads((VECTORS_DIR / "payloads.json").read_text("utf-8"))["cases"]
@@ -73,3 +74,26 @@ def test_answer_vectors_status(case: dict, tmp_path: Path) -> None:
     this receiver does not implement the optional signed answer."""
     with running(case["secret"], Store(str(tmp_path / "receiver.db"))) as port:
         assert post(port, case["request"]) == case["expect"]["status"]
+
+
+def raw(port: int, method: str, headers: dict) -> int:
+    """A request with the headers as given and no body, as a client that lies about its body sends it."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.putrequest(method, "/", skip_accept_encoding=True)
+    for name, value in headers.items():
+        connection.putheader(name, value)
+    connection.endheaders()
+    status = connection.getresponse().status
+    connection.close()
+    return status
+
+
+@pytest.mark.parametrize(("method", "headers", "status"), [
+    ("POST", {"Content-Length": str(MAX_BODY + 1)}, 413),  # refused before a byte of the body is read
+    ("POST", {"Content-Length": "-1"}, 400),
+    ("POST", {}, 411),
+    ("PUT", {"Content-Length": "0"}, 405),
+], ids=["too-large", "negative-length", "no-length", "put"])
+def test_refused_before_reading(method: str, headers: dict, status: int, tmp_path: Path) -> None:
+    with running("q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM", Store(str(tmp_path / "receiver.db"))) as port:
+        assert raw(port, method, headers) == status

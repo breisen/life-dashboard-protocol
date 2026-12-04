@@ -1,9 +1,22 @@
 # Changelog
 
-The version of the specification, not of the apps. [spec/README.md](spec/README.md) says how it is numbered.
+The version of the specification, not of the apps. [spec/README.md](spec/README.md#versioning) says how it is numbered.
+
+Each version lists the app versions it describes, then what was **Added** (minor), what was **Corrected** or **Clarified** (patch), and what changed in the schema and the vectors. Work that is merged and not released is under **Unreleased**.
+
+## [Unreleased]
+
+Nothing yet.
 
 ## [1.0.0] - 2026-12-04
 
-The first written version, describing what the Life Dashboard apps already send: the signed payload, its records and their units, deletions and backfill, pairing with a link or QR code, and the optional signed answer. With a JSON Schema, test vectors and reference receivers in Python and TypeScript.
+The first written version. It describes what Life Dashboard for Android 1.36.0 and Life Dashboard for iPhone 1.15.0 send, and what the Home Assistant integration 1.8.0 and the Life Dashboard Stack 1.3.0 do as receivers.
 
+- **Specification**: the signed request and its response statuses ([transport.md](spec/transport.md)), every key, type and unit of the body ([payload.md](spec/payload.md)), repeats, ordering on `sequence`, tombstones, new installs, deletions, sleep sessions, daily totals, buckets and backfill ([behaviour.md](spec/behaviour.md)), the differences between Android and iOS ([platforms.md](spec/platforms.md)), every exercise type ([exercise-types.md](spec/exercise-types.md)), security and privacy ([security.md](spec/security.md)), and the optional pairing link ([pairing.md](spec/pairing.md)) and signed answer ([answers.md](spec/answers.md)).
+- **Conformance**: one numbered list of receiver and sender requirements, and a versioning policy, in [spec/README.md](spec/README.md#conformance). A body without a `protocol` field is 1.x; a later major version carries `protocol`.
+- **Schema**: JSON Schema draft-07 for every request body of both apps, with open objects.
+- **Vectors**: payload vectors built from the apps' documentation and code and checked against the schema, and the answer vectors copied from the Home Assistant integration.
+- **Reference receivers** in Python and TypeScript, tested against the vectors.
+
+[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.0.0...HEAD
 [1.0.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.0

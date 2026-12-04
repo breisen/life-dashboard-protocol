@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/main/schema/payload.schema.json",
+  "$id": "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/1.0.0/schema/payload.schema.json",
   "title": "Life Dashboard Protocol 1.0.0: request body",
-  "description": "Every JSON body a sender POSTs to a receiver under the Life Dashboard Protocol 1.0: health payloads (source health_connect from Android, healthkit_ios from iOS), Screen Time payloads (source screen_time, Android only), test pings (test: true) and heartbeats (a writeback block and no records). One schema validates both apps' payloads; keys only one platform sends say so in their description. A record array is present only when it holds at least one record. Objects are open: a property this schema does not name validates, because a receiver must ignore fields and record types it does not know and a later minor version can add them. The enums list the values version 1.0 knows. The prose is in spec/payload.md, spec/behaviour.md and spec/platforms.md of https://github.com/owen282000/life-dashboard-protocol.",
+  "description": "Every JSON body a sender POSTs to a receiver under the Life Dashboard Protocol 1.0: health payloads (source health_connect from Android, healthkit_ios from iOS), Screen Time payloads (source screen_time, Android only), test pings (test: true) and heartbeats (a writeback block and no records). One schema validates both apps' payloads; keys only one platform sends say so in their description. A record array is present only when it holds at least one record. Objects are open: a property this schema does not name validates, because a receiver must ignore fields and record types it does not know and a later minor version can add them. The enums list the values version 1.0 knows. The descriptions are informative: they give type, unit and platform, and spec/ in https://github.com/owen282000/life-dashboard-protocol decides, in particular spec/payload.md and spec/behaviour.md.",
   "type": "object",
   "properties": {
     "timestamp": {
@@ -12,7 +12,7 @@
     },
     "timezone": {
       "type": "string",
-      "description": "The phone's IANA time zone when the payload was built, such as \"Europe/Amsterdam\": the zone daily_totals, activity_rings and screen_time cut their days in. Every time in the payload is UTC. Absent on test pings and heartbeats and on payloads of Android before 1.27.0 and iOS before 1.9.0; treat a missing one as unknown."
+      "description": "The phone's IANA time zone when the payload was built, such as \"Europe/Amsterdam\". iOS cuts the days of daily_totals and activity_rings in it; Android's days follow each record's own UTC offset, see spec/payload.md Conventions. Every time in the payload is UTC. Absent on test pings and heartbeats and on payloads of Android before 1.27.0 and iOS before 1.9.0."
     },
     "app_version": {
       "type": "string",
@@ -26,17 +26,22 @@
       ],
       "description": "What kind of payload this is and which app built it: health_connect (Android, health data), healthkit_ios (iOS, health data) or screen_time (Android, screen time). A test ping names the section it tests."
     },
+    "protocol": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "Not sent by 1.x apps. A body of a later major version carries its protocol version, such as \"2.0\"; a body with a major other than 1 is not a 1.x payload. See spec/README.md, A later major version."
+    },
     "device": {
       "type": "string",
       "description": "Android only. Screen Time payloads only: the phone's manufacturer and model, such as \"Google Pixel 8\""
     },
     "sequence": {
       "type": "integer",
-      "description": "One counter per install that only goes up, taken when the payload is built and kept while it waits to be sent again. On Android health_connect and screen_time share the counter, so per source it can skip. A payload that arrives late after a newer one still holds records that no later payload repeats, so apply its records, deduplicated on uuid, and use sequence only to settle conflicts: a record from a payload with a lower sequence than the one that named it in deleted_records stays deleted, and daily_totals for a date come from the payload with the highest sequence that carried that date. For screen_time the same holds per date. Absent on test pings and heartbeats and on payloads of older app versions, so treat a missing field as unknown rather than zero."
+      "description": "A counter per install that only goes up, taken when the payload is built and kept while it waits to be sent again. On Android health_connect and screen_time share the counter. It can start again from a low value after the app is reinstalled or its data cleared. Absent on test pings and heartbeats and on payloads of Android before 1.18.0 (Screen Time 1.21.0) and iOS before 1.6.0. How a receiver uses it: spec/behaviour.md, Sequence and ordering."
     },
     "deleted_records": {
       "type": "array",
-      "description": "Records that were deleted on the phone since the previous sync. Absent when there are none. Drop the record with this uuid from the named collection.",
+      "description": "Records that were deleted on the phone. Absent when there are none. How to apply them: spec/behaviour.md, Deletions.",
       "items": {
         "type": "object",
         "properties": {
@@ -57,7 +62,7 @@
     },
     "deletions_unavailable": {
       "type": "array",
-      "description": "Payload keys of the types whose deletions this payload cannot vouch for, for instance because the platform's change feed for the type expired or did not answer in time. Deletions of these types may be missing; reconcile them against a fresh read of the range, such as a backfill.",
+      "description": "Payload keys of the types whose deletions this payload cannot vouch for, for instance because the platform's change feed for the type expired or did not answer in time. Deletions of these types may be missing.",
       "items": {
         "type": "string"
       }
@@ -114,7 +119,7 @@
     },
     "window_complete": {
       "type": "boolean",
-      "description": "Backfill only: true on the last payload of a window, meaning every record the phone holds for that window has now been sent. A receiver may treat uuids it holds in that range that were not in the window as deleted. False means the window is not complete yet: either more payloads of it follow, or the backfill stopped at this window (a type could not be read, or the window needed more than 400 payloads) and sends it again from the start when it runs again. Never treat missing uuids as deleted on false. Always false from iOS, which cannot vouch that a window is complete."
+      "description": "Backfill only: true on the last payload of a window when every record the phone holds for that window, of every type the window read, has now been sent. False while more payloads of the window follow, or when the backfill stopped at this window and will send it again. Always false from iOS. What a receiver may conclude: spec/behaviour.md, Backfill."
     },
     "_diagnostics": {
       "type": "object",
@@ -440,7 +445,7 @@
           },
           "uuid": {
             "type": "string",
-            "description": "Stable id of the session. Android: Health Connect's record id. iOS: derived from the session's earliest stage, so it stays the same while a night grows at the end."
+            "description": "Id of the session. Android: Health Connect's record id. iOS: derived from the session's earliest stage; it stays the same while a night grows at its end and changes when an earlier stage appears or the earliest is deleted, see spec/behaviour.md, Sleep."
           },
           "metadata": {
             "$ref": "#/definitions/recordMetadata"
@@ -1724,7 +1729,7 @@
         "properties": {
           "type": {
             "type": "string",
-            "description": "Android: Health Connect's ExerciseSessionRecord exercise type constant as a decimal string, such as \"56\" (running) or \"79\" (walking). iOS: the HealthKit activity in snake_case, such as \"running\"."
+            "description": "Android: Health Connect's ExerciseSessionRecord exercise type constant as a decimal string, such as \"56\" (running) or \"79\" (walking). iOS: the HealthKit activity in snake_case, such as \"running\". Every value: spec/exercise-types.md."
           },
           "name": {
             "type": "string",
@@ -3457,14 +3462,14 @@
     },
     "daily_totals": {
       "type": "array",
-      "description": "Per local day, totals the platform computed itself (Health Connect's aggregate API, HealthKit's statistics queries), which count overlapping sources such as a phone and a watch once. Ordinary syncs carry today and the two days before, today's entry being a running total; a backfill carries the days of its window. Store per date and let the payload with the highest sequence that carried that date win. Absent when switched off in the app, and on payloads that carry only deletions.",
+      "description": "Per local day, totals the platform computed itself (Health Connect's aggregate API, HealthKit's statistics queries), which count overlapping sources such as a phone and a watch once. Ordinary syncs carry today and the two days before, today's entry being a running total; a backfill carries the days of its window. A field without data, or whose query failed on iOS, is left out. Absent when switched off in the app, and on payloads that carry only deletions. How to merge: spec/behaviour.md, Daily totals.",
       "items": {
         "type": "object",
         "properties": {
           "date": {
             "type": "string",
             "format": "date",
-            "description": "The phone's local day, midnight to midnight"
+            "description": "A local day, midnight to midnight, see spec/payload.md Conventions"
           },
           "steps": {
             "type": "integer",

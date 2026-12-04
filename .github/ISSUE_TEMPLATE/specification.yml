@@ -1,0 +1,29 @@
+name: Specification problem
+description: The specification, the schema or a vector is wrong, unclear, or differs from what an app sends
+labels: [bug]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The document and heading, the path in the schema, or the name of the vector case.
+      placeholder: "spec/behaviour.md, Deletions"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong or unclear?
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App and version, if you compared with real traffic
+      placeholder: "Android 1.36.0, or iOS 1.15.0"
+  - type: textarea
+    id: body
+    attributes:
+      label: The request body, or the part that matters
+      description: Replace health values and never paste the secret. Keep the key order and number formats as they arrived.
+      render: json

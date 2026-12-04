@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Validates every request body in vectors/payloads.json that is a JSON object against the schema.
 
-    pip install jsonschema rfc3339-validator
+    pip install -r vectors/requirements.txt
     python3 vectors/check_schema.py [path/to/payload.schema.json]
 
-The default schema is schema/payload.schema.json. Bodies that are not a JSON object (the case a
-receiver answers with 400) are skipped. rfc3339-validator makes the date-time formats count.
+The default schema is schema/payload.schema.json. Bodies a receiver refuses with 400 (not a JSON
+object, or a later major version) are not 1.x payloads and are skipped. rfc3339-validator makes
+the date-time formats count.
 """
 
 from __future__ import annotations
@@ -29,9 +30,9 @@ def main() -> int:
     checked, failures = 0, 0
     for case in vectors["cases"]:
         for index, request in enumerate(case["requests"]):
-            body = json.loads(request["body"])
-            if not isinstance(body, dict):
+            if request["expect"]["status"] == 400:
                 continue
+            body = json.loads(request["body"])
             checked += 1
             for error in validator.iter_errors(body):
                 failures += 1

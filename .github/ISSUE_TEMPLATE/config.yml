@@ -1,0 +1,15 @@
+# The apps and the receivers have their own trackers; this one is for the specification.
+blank_issues_enabled: false
+contact_links:
+  - name: The Android app
+    url: https://github.com/owen282000/life-dashboard-companion-app/issues
+    about: Syncing, Health Connect and screen time, or a field you want an Android phone to send.
+  - name: The iOS app
+    url: https://github.com/owen282000/life-dashboard-companion-app-ios/issues
+    about: Apple Health, or a field you want an iPhone to send.
+  - name: The Home Assistant integration
+    url: https://github.com/owen282000/life-dashboard-ha/issues
+    about: Sensors, statistics and pairing in Home Assistant.
+  - name: Security vulnerability
+    url: https://github.com/owen282000/life-dashboard-protocol/security/advisories/new
+    about: Please report security vulnerabilities privately, not as a public issue.

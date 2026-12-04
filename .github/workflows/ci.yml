@@ -2,37 +2,60 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ["*"]
   pull_request:
+  schedule:
+    # Mondays, the same moment as the integration's validate.yml: are the answer vectors still its bytes?
+    - cron: "30 4 * * 1"
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Dependabot does not see this one, so it is pinned by hand like the Stack's tools.
+env:
+  ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
 jobs:
   vectors:
-    name: Vectors and schema
+    name: Vectors, schema and documents
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.15"
+      - run: pip install -r vectors/requirements.txt
       - name: payloads.json is what generate.py builds
         run: python vectors/generate.py --check
-      - run: pip install jsonschema rfc3339-validator
       - name: Every payload vector validates against the schema
         run: python vectors/check_schema.py schema/payload.schema.json
+      - name: The answer vectors are the bytes their README names
+        run: sha256sum -c SHA256SUMS
+        working-directory: vectors/answers
+      - name: Links, payload examples and one version everywhere
+        run: python .github/scripts/check_docs.py
 
   python:
-    name: Python receiver
+    name: Python receiver (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest the README promises and the newest.
+        python: ["3.9", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
-      - run: pip install pytest
+          python-version: ${{ matrix.python }}
+      - run: pip install -r receivers/python/requirements.txt
       - run: pytest -q receivers/python
 
   typescript:
@@ -42,14 +65,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["22", "24"]
+        node: ["22", "24", "26"]
+    defaults:
+      run:
+        working-directory: receivers/typescript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
-        working-directory: receivers/typescript
+      # Node strips the types without checking them; people paste this file into strict projects.
+      - name: Types, with tsc --strict
+        if: matrix.node == '24'
+        run: npm ci --no-audit --no-fund && npm run typecheck
+
+  lint:
+    name: Workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: actionlint, with shellcheck on the run steps
+        run: docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT_IMAGE" -color
 
   dashes:
     name: No em or en dashes
@@ -79,3 +117,17 @@ jobs:
               print(f"{found} lines with an em or en dash. Use a hyphen, a colon or a comma, or rewrite the sentence.")
               sys.exit(1)
           print("No em or en dashes.")
+
+  answer-copies:
+    name: The integration's answer vectors are still the ones copied here
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compare with life-dashboard-ha
+        run: |
+          for f in exchanges.json answers.json; do
+            curl -fsSL "https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/protocol/vectors/$f" | cmp - "vectors/answers/$f" \
+              || { echo "::error::$f changed in life-dashboard-ha. Copy it here and update vectors/answers/README.md and SHA256SUMS."; exit 1; }
+          done

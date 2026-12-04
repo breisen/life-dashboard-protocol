@@ -1,15 +1,19 @@
 {
   "name": "life-dashboard-protocol-receiver",
-  "version": "1.0.0",
   "private": true,
-  "description": "Minimal Life Dashboard Protocol receiver in TypeScript, without dependencies",
+  "description": "Minimal Life Dashboard Protocol receiver in TypeScript, without runtime dependencies",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22.6"
+    "node": ">=22.18"
   },
   "scripts": {
-    "start": "node --experimental-strip-types receiver.ts",
-    "test": "node --experimental-strip-types --test receiver.test.ts"
+    "start": "node receiver.ts",
+    "test": "node --test receiver.test.ts",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "6.0.3"
   }
 }

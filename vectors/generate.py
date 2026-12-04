@@ -6,11 +6,16 @@ Standard library only, and deterministic: the same script always writes the same
     python3 vectors/generate.py           # write vectors/payloads.json
     python3 vectors/generate.py --check   # exit 1 when the file differs from what this builds
 
-Every body is written the way the app that sends it writes it. The Android app writes keys
-in the order it builds them, without spaces, doubles always with a decimal point and text as
-raw UTF-8. The iOS app writes keys sorted, without spaces, every / escaped as \\/, whole
-doubles without a decimal point and text as raw UTF-8. The expected state of each case is
-written out by hand below from the records that went in, not computed by a receiver.
+The bodies are not captured from a phone. They are built here from the apps' documentation and
+code, and written the way each app's JSON writer writes them: the Android app writes keys in the
+order it builds them, without spaces, doubles always with a decimal point and text as raw UTF-8;
+the iOS app writes keys sorted, without spaces, every / escaped as \\/, whole doubles without a
+decimal point and text as raw UTF-8. The expected state of each case is written out by hand below
+from the records that went in, not computed by a receiver.
+
+Every case has a level: "must" when a receiver that meets the MUSTs of the specification passes
+it, "should" when it also needs a SHOULD, "may" when it checks a choice the specification leaves
+open. vectors/README.md says which rule each case rests on.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 OUT = Path(__file__).with_name("payloads.json")
-VECTORS_VERSION = 1
+VECTORS_VERSION = 2
 SPEC_VERSION = "1.0.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
@@ -34,6 +39,8 @@ SECRET = "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM"
 OTHER_SECRET = "Zr4Tn8Kq1Wx6Lp3Hv9Bm2Yc7Jd5Fs0Ga8Ue3RwXk"
 # A secret that looks like hex. The key is still its text, never the decoded bytes.
 HEX_SECRET = "5f1d3c9a7be0426884d2a6c1f09b73e5d8a4c2b6e1f70935a8c6d4b2e0f19375"
+# A secret typed by hand with letters outside ASCII. The key is its UTF-8, never Latin-1.
+NON_ASCII_SECRET = "geheim-wachtwoord-é-ü-€"
 
 ANDROID_VERSION = "1.36.0"
 IOS_VERSION = "1.15.0"
@@ -298,11 +305,13 @@ def window(start: str, end: str, complete: bool) -> dict:
     return {"backfill": True, "window_start": start, "window_end": end, "window_complete": complete}
 
 
+# A window reads every type the sync reads, so the empty one names all four in _diagnostics.
 BACKFILL_EMPTY = android_health(
     "2026-11-20T07:40:19.006Z", 1850,
     extra=window("2026-11-14T07:40:12.330Z", "2026-11-17T07:40:12.330Z", True),
-    diagnostics={"steps": diag(0, 0, None, None, None, None, None, "2026-11-20T07:30:01.907Z",
-                               "2026-11-14T07:40:12.330Z")},
+    diagnostics={kind: diag(0, 0, None, None, None, None, None, "2026-11-20T07:30:01.907Z",
+                            "2026-11-14T07:40:12.330Z")
+                 for kind in ("steps", "sleep", "heart_rate", "exercise")},
 )
 BACKFILL_TOTALS = [DT_17, DT_18, DT_19, DT_20_B]
 BACKFILL_PART_1 = android_health(
@@ -318,7 +327,7 @@ BACKFILL_PART_2 = android_health(
     "2026-11-20T07:40:22.087Z", 1852,
     extra=window("2026-11-17T07:40:12.330Z", BACKFILL_START, True),
     totals=BACKFILL_TOTALS,
-    records={"sleep": [SLEEP], "heart_rate": [HR_1, HR_2, HR_3]},
+    records={"sleep": [SLEEP], "heart_rate": [HR_1, HR_2, HR_3], "exercise": [EXERCISE]},
     diagnostics={
         "sleep": diag(3, 3, "2026-11-17T22:52:00Z", "2026-11-19T22:30:00Z", "2026-11-20T06:20:41.377Z",
                       "2026-11-19T22:30:00Z", "2026-11-19T22:30:00Z", "2026-11-20T07:30:01.907Z",
@@ -326,6 +335,9 @@ BACKFILL_PART_2 = android_health(
         "heart_rate": diag(3, 3, "2026-11-20T06:58:00Z", "2026-11-20T07:00:00Z", "2026-11-20T07:16:40.006Z",
                            "2026-11-20T06:58:00Z", "2026-11-20T07:00:00Z", "2026-11-20T07:30:01.907Z",
                            "2026-11-17T07:40:12.330Z"),
+        "exercise": diag(1, 1, "2026-11-19T17:05:00Z", "2026-11-19T17:05:00Z", "2026-11-19T18:02:51.020Z",
+                         "2026-11-19T17:05:00Z", "2026-11-19T17:05:00Z", "2026-11-20T07:30:01.907Z",
+                         "2026-11-17T07:40:12.330Z"),
     },
 )
 
@@ -355,6 +367,45 @@ SCREEN_TIME = android_json({
     "device": "Google Pixel 8", "source": "screen_time", "sequence": 1844,
     "screen_time": [SCREEN_DAY_20, SCREEN_DAY_19],
 })
+
+# The app is reinstalled on the same phone. Its counter starts again at 1, and its first sync
+# reads the last days again, so it repeats a record the receiver holds.
+STEPS_LATER = {"count": 2318, "start_time": "2026-11-20T08:00:00Z", "end_time": "2026-11-20T09:00:00Z",
+               "uuid": "9a4f2c71-0d3e-4b86-a5c9-3e7b1f0d2a64", "source": FITBIT}
+STEPS_LATEST = {"count": 640, "start_time": "2026-11-20T09:00:00Z", "end_time": "2026-11-20T09:30:00Z",
+                "uuid": "41c8e0b2-6f7a-4d15-9b3e-c2a6d8f04e17", "source": FITBIT}
+DT_20_E = {"date": "2026-11-20", "steps": 5208, "distance_meters": 3943.1, "active_calories": 247.9,
+           "total_calories": 1430.6, "floors_climbed": 3.0}
+DT_20_F = {"date": "2026-11-20", "steps": 5848, "distance_meters": 4428.7, "active_calories": 278.2,
+           "total_calories": 1497.3, "floors_climbed": 3.0}
+REINSTALL_1 = android_health(
+    "2026-11-20T09:30:05.112Z", 1,
+    totals=[DT_18, DT_19, DT_20_E],
+    records={"steps": [STEPS, STEPS_LATER]},
+    diagnostics={"steps": diag(99, 2, "2026-11-13T09:00:00Z", "2026-11-20T08:00:00Z", "2026-11-20T09:02:44.310Z",
+                               "2026-11-20T06:00:00Z", "2026-11-20T08:00:00Z", "2026-11-13T09:30:05.112Z",
+                               "2026-11-13T09:30:05.112Z")},
+)
+REINSTALL_2 = android_health(
+    "2026-11-20T09:45:00.877Z", 2,
+    totals=[DT_18, DT_19, DT_20_F],
+    records={"steps": [STEPS_LATEST]},
+    diagnostics={"steps": diag(100, 1, "2026-11-13T09:00:00Z", "2026-11-20T09:00:00Z", "2026-11-20T09:31:52.006Z",
+                               "2026-11-20T09:00:00Z", "2026-11-20T09:00:00Z", "2026-11-20T09:30:05.112Z",
+                               "2026-11-13T09:30:05.112Z")},
+)
+
+# No app sends a protocol field today. These two show what a receiver does when one arrives:
+# a body of a later major version is refused, a later 1.x minor is read as 1.x.
+PROTOCOL_2 = android_health(
+    "2026-11-20T07:15:02.481Z", 1842, extra={"protocol": "2.0"},
+    totals=[DT_18, DT_19, DT_20_A], records={"steps": [STEPS]},
+)
+STEPS_1_1 = {**STEPS, "added_in_1_1": 7}
+PROTOCOL_1_1 = android_health(
+    "2026-11-20T07:15:02.481Z", 1842, extra={"protocol": "1.1", "added_in_1_1": {"note": "unknown to 1.0"}},
+    totals=[DT_18, DT_19, DT_20_A], records={"steps": [STEPS_1_1]},
+)
 
 ANDROID_PING = android_json({
     "test": True, "message": "Test ping from Life Dashboard", "timestamp": "2026-11-20T12:00:00.517Z",
@@ -450,6 +501,89 @@ IOS_PING = ios_json({
 })
 
 
+def ios_deletion(timestamp: str, sequence: int, deleted: list[tuple[str, str]]) -> str:
+    """A deletions-only payload (HealthSyncManager.postDeletionsOnly): no records, no daily_totals."""
+    return ios_json({"timestamp": timestamp, "timezone": ZONE, "app_version": IOS_VERSION,
+                     "source": "healthkit_ios", "sequence": sequence,
+                     "deleted_records": [{"type": kind, "uuid": uuid} for kind, uuid in deleted]})
+
+
+# On iOS a sleep deletion names a stage, not the night, and the night is not sent again for it.
+IOS_IN_BED, IOS_AWAKE = IOS_STAGES[0], IOS_STAGES[5]
+IOS_DELETE_AWAKE = ios_deletion("2026-11-20T08:02:37Z", 44, [("heart_rate", IOS_HEART_RATE["uuid"]),
+                                                             ("sleep", IOS_AWAKE["uuid"])])
+IOS_SLEEP_WITHOUT_AWAKE = {**IOS_SLEEP, "stages": [s for s in IOS_STAGES if s is not IOS_AWAKE]}
+
+# The earliest stage is deleted. When a stage is added later, the app builds the night again
+# from what is left, and the night's uuid, derived from its earliest stage, is a new one.
+IOS_DELETE_IN_BED = ios_deletion("2026-11-20T08:02:37Z", 44, [("sleep", IOS_IN_BED["uuid"])])
+IOS_SLEEP_NEW_UUID = ios_sleep(IOS_STAGES[1:] + [IOS_LATE_STAGE])
+IOS_SYNC_45 = ios_json({
+    "timestamp": "2026-11-20T08:17:50Z", "timezone": ZONE, "app_version": IOS_VERSION,
+    "source": "healthkit_ios", "sequence": 45,
+    "daily_totals": [IOS_DT_18, IOS_DT_19, IOS_DT_20_LATER],
+    "sleep": [IOS_SLEEP_NEW_UUID],
+})
+
+# A night the iOS app splits in two: a stage that starts more than an hour after the end of the
+# stage before it starts a new session, also when the iPhone's in_bed spans the gap. The two
+# sessions overlap and arrive in one payload; both are kept.
+IOS_SPLIT_FIRST = ios_sleep([
+    ios_stage("in_bed", "2026-11-18T21:00:00Z", "2026-11-19T06:00:00Z", "A3D9F0B6-2C8E-4F17-9B5A-6E1C4D7A0F28", IPHONE),
+    ios_stage("light", "2026-11-18T22:00:00Z", "2026-11-18T22:30:00Z", "5E1B7C3A-9D4F-4062-8A7E-B2C0F6D91E43"),
+])
+IOS_SPLIT_SECOND = ios_sleep([
+    ios_stage("deep", "2026-11-18T23:45:00Z", "2026-11-19T01:00:00Z", "C6F2A8D4-1B9E-47C3-A05D-3E7B9F2C6A18"),
+    ios_stage("light", "2026-11-19T01:00:00Z", "2026-11-19T05:30:00Z", "7B4E0D96-3A2C-4F81-9E6B-D5C1A8F4E072"),
+    ios_stage("rem", "2026-11-19T05:30:00Z", "2026-11-19T06:10:00Z", "E09A5C27-6F3D-4B18-8C4E-1A7D2B9F5C60"),
+])
+IOS_SYNC_49 = ios_json({
+    "timestamp": "2026-11-19T06:30:12Z", "timezone": ZONE, "app_version": IOS_VERSION,
+    "source": "healthkit_ios", "sequence": 49,
+    "sleep": [IOS_SPLIT_FIRST, IOS_SPLIT_SECOND],
+})
+
+# A period the iOS app builds from flow days (MenstruationPeriodBuilder), with a uuid derived from
+# its first flow day. A flow day arrives as the local midnight it was logged for, in UTC. Here each
+# flow sample starts and ends at that midnight; how long a sample lasts does not matter to the case.
+def ios_flow(time: str, uuid: str) -> dict:
+    return {"flow": "medium", "source": IPHONE, "time": time, "uuid": uuid}
+
+
+def ios_period(flows: list[dict]) -> dict:
+    first = min(flows, key=lambda f: (f["time"], f["uuid"]))
+    return {"end_time": max(f["time"] for f in flows), "source": first["source"],
+            "start_time": first["time"], "uuid": ios_derived_uuid("menstruation-period:" + first["uuid"])}
+
+
+IOS_FLOWS = [ios_flow("2026-11-15T23:00:00Z", "6D2A9F14-0C7B-4E38-A1D5-93B0E7C24F86"),
+             ios_flow("2026-11-16T23:00:00Z", "B83E1C50-7A2D-4F96-8C14-2E6F0D9A7B31")]
+# A day before them is logged afterwards: the period's first day, and so its uuid, changes.
+IOS_FLOW_EARLIER = ios_flow("2026-11-14T23:00:00Z", "0F7C3B92-5E1A-4D68-B2C7-4A9E8D1F6053")
+IOS_PERIOD = ios_period(IOS_FLOWS)
+IOS_PERIOD_LONGER = ios_period(IOS_FLOWS + [IOS_FLOW_EARLIER])
+IOS_SYNC_47 = ios_json({
+    "timestamp": "2026-11-17T07:12:40Z", "timezone": ZONE, "app_version": IOS_VERSION,
+    "source": "healthkit_ios", "sequence": 47,
+    "menstruation_flow": IOS_FLOWS, "menstruation_period": [IOS_PERIOD],
+})
+IOS_SYNC_48 = ios_json({
+    "timestamp": "2026-11-17T20:41:09Z", "timezone": ZONE, "app_version": IOS_VERSION,
+    "source": "healthkit_ios", "sequence": 48,
+    "menstruation_flow": [IOS_FLOW_EARLIER], "menstruation_period": [IOS_PERIOD_LONGER],
+})
+
+# The distance query timed out: the app leaves distance_meters out of every day rather than
+# send a figure that is too low.
+IOS_TOTALS_NO_DISTANCE = [{k: v for k, v in day.items() if k != "distance_meters"}
+                          for day in (IOS_DT_18, IOS_DT_19, IOS_DT_20_LATER)]
+IOS_SYNC_46 = ios_json({
+    "timestamp": "2026-11-20T08:32:04Z", "timezone": ZONE, "app_version": IOS_VERSION,
+    "source": "healthkit_ios", "sequence": 46,
+    "daily_totals": IOS_TOTALS_NO_DISTANCE,
+})
+
+
 # ------------------------------------------------------------------ cases
 
 def ok(body: str, secret: str = SECRET) -> dict:
@@ -488,6 +622,7 @@ HEX_DECODED_SIGNATURE = "sha256=" + hmac.new(bytes.fromhex(HEX_SECRET), ANDROID_
 CASES = [
     {
         "name": "android-sync",
+        "level": "must",
         "about": "A Health Connect sync from the Android app: daily_totals, steps, a night with stages, two heart "
                  "rate samples of one record, a run, and _diagnostics. The exercise title holds UTF-8 outside ASCII.",
         "secret": SECRET,
@@ -496,6 +631,7 @@ CASES = [
     },
     {
         "name": "ios-sync",
+        "level": "must",
         "about": "A sync from the iOS app: sorted keys, / written as \\/, whole doubles without a decimal point. "
                  "It carries keys only an iPhone sends (activity_rings, time_in_daylight, walking_steadiness, "
                  "sleeping_wrist_temperature, breathing_disturbances), an exercise type as a name, and a night "
@@ -508,6 +644,7 @@ CASES = [
     },
     {
         "name": "android-screen-time",
+        "level": "must",
         "about": "A Screen Time payload from the Android app with the use per quarter of an hour. A real one "
                  "holds the last 7 days; this one holds 2. Days are kept by date.",
         "secret": SECRET,
@@ -516,6 +653,7 @@ CASES = [
     },
     {
         "name": "android-test-ping",
+        "level": "must",
         "about": "The Android test ping, sent by Send test and right after pairing. It carries no data: answer "
                  "2xx and store nothing. writeback.answer is for the Home Assistant integration; ignore it.",
         "secret": SECRET,
@@ -524,6 +662,7 @@ CASES = [
     },
     {
         "name": "ios-test-ping",
+        "level": "must",
         "about": "The iOS test ping: the same fields, sorted, with source healthkit_ios.",
         "secret": SECRET,
         "requests": [ok(IOS_PING)],
@@ -531,6 +670,7 @@ CASES = [
     },
     {
         "name": "same-record-twice",
+        "level": "must",
         "about": "Sync 1842 arrives twice with the same bytes (the app timed out waiting and sent it again), then "
                  "sync 1843 sends the whole heart rate record again with one new sample. Keyed on uuid, the "
                  "receiver holds each sample once. Today's daily_totals come from 1843, the higher sequence.",
@@ -541,6 +681,7 @@ CASES = [
     },
     {
         "name": "late-payload",
+        "level": "should",
         "about": "Sync 1843 arrives before 1842, which waited in the outbox. 1842 still holds records no later "
                  "payload repeats, so its records are applied, but today's daily_totals stay those of 1843.",
         "secret": SECRET,
@@ -550,6 +691,7 @@ CASES = [
     },
     {
         "name": "deletion",
+        "level": "must",
         "about": "A meal is edited in Cronometer, which deletes it and writes a new one: sync 2102 names the old "
                  "uuid in deleted_records and carries the new record. Then a deletion payload, 2103, names a heart "
                  "rate record: every sample whose uuid is that id followed by # goes.",
@@ -559,6 +701,7 @@ CASES = [
     },
     {
         "name": "late-payload-after-deletion",
+        "level": "should",
         "about": "Sync 2101 arrives again after 2102 deleted its meal. A record from a payload with a lower "
                  "sequence than the one that deleted it stays deleted; its heart rate samples are applied.",
         "secret": SECRET,
@@ -567,7 +710,27 @@ CASES = [
                        each("daily_totals", [DT_18, DT_19, DT_20_D])),
     },
     {
+        "name": "deletion-arrives-late",
+        "level": "should",
+        "about": "Fitbit revises a night: 3001 sends it, 3002 deletes it, 3003 writes it again under the same "
+                 "uuid. 3002 arrives last. A deletion from a payload with a lower sequence than the one the "
+                 "stored record came from leaves the record in place.",
+        "secret": SECRET,
+        "requests": [ok(NIGHT_3001), ok(NIGHT_3003), ok(NIGHT_DELETED_3002)],
+        "state": state(each("sleep", [NIGHT_REVISED]), each("daily_totals", [DT_19, DT_20_D, DT_21])),
+    },
+    {
+        "name": "late-sample-after-record-deletion",
+        "level": "should",
+        "about": "2103 deletes a heart rate record, then 2101, which carried two of its samples, arrives again. "
+                 "The samples, <record id>#<ms>, stay deleted: the deletion of the record covers them.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_2101), ok(DELETION_2103), ok(SYNC_2101)],
+        "state": state(each("nutrition", [MEAL]), each("daily_totals", [DT_18, DT_19, DT_20_C])),
+    },
+    {
         "name": "deleted-then-written-again",
+        "level": "must",
         "about": "Fitbit revises a night by deleting it and writing it again under the same uuid. A deleted uuid "
                  "is not retired: when it arrives again in a later payload, store it again.",
         "secret": SECRET,
@@ -576,6 +739,7 @@ CASES = [
     },
     {
         "name": "ios-night-grows",
+        "level": "must",
         "about": "An iOS night is sent, then sent again with a stage added at its end. The session keeps its "
                  "uuid, which comes from its earliest stage: replace the stored session.",
         "secret": SECRET,
@@ -585,17 +749,111 @@ CASES = [
                        + each("activity_rings", [IOS_RINGS_19, IOS_RINGS_20])),
     },
     {
+        "name": "ios-sleep-stage-deleted",
+        "level": "should",
+        "about": "After sync 42, a deletions-only payload names a heart rate sample and the awake stage of the "
+                 "night. On iOS a sleep deletion names a stage, and the night is not sent again for it: take the "
+                 "stage out of the stored session and keep its other fields. Then 42 arrives again, late: the "
+                 "stage and the sample stay deleted.",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_42), ok(IOS_DELETE_AWAKE), ok(IOS_SYNC_42)],
+        "state": state([r for r in IOS_42_RECORDS if r[0] != "heart_rate"] + each("sleep", [IOS_SLEEP_WITHOUT_AWAKE]),
+                       each("daily_totals", [IOS_DT_18, IOS_DT_19, IOS_DT_20])
+                       + each("activity_rings", [IOS_RINGS_19, IOS_RINGS_20])),
+    },
+    {
+        "name": "ios-night-new-uuid",
+        "level": "should",
+        "about": "The earliest stage of an iOS night, the iPhone's in_bed, is deleted. When a stage is added "
+                 "later, sync 45 sends the night again, built from what is left, under a new uuid. The stored "
+                 "session from the same source overlaps it in time: replace it, so the night is held once.",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_42), ok(IOS_DELETE_IN_BED), ok(IOS_SYNC_45)],
+        "state": state(IOS_42_RECORDS + each("sleep", [IOS_SLEEP_NEW_UUID]),
+                       each("daily_totals", [IOS_DT_18, IOS_DT_19, IOS_DT_20_LATER])
+                       + each("activity_rings", [IOS_RINGS_19, IOS_RINGS_20])),
+    },
+    {
+        "name": "ios-night-split",
+        "level": "should",
+        "about": "The iOS app splits a night in two overlapping sessions when an hour passes between two stages "
+                 "while in_bed goes on. Both come in one payload, which arrives twice. Replacing an overlapping "
+                 "session applies against sessions of earlier payloads, never between the sessions of one "
+                 "payload: both are kept.",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_49), ok(IOS_SYNC_49)],
+        "state": state(each("sleep", [IOS_SPLIT_FIRST, IOS_SPLIT_SECOND])),
+    },
+    {
+        "name": "ios-period-new-uuid",
+        "level": "should",
+        "about": "An iOS period of two flow days, then a day before them is logged: sync 48 sends the period "
+                 "again with a new first day and so a new uuid. The stored period from the same source "
+                 "overlaps it: replace it.",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_47), ok(IOS_SYNC_48)],
+        "state": state(each("menstruation_flow", IOS_FLOWS + [IOS_FLOW_EARLIER])
+                       + each("menstruation_period", [IOS_PERIOD_LONGER])),
+    },
+    {
+        "name": "ios-total-left-out",
+        "level": "should",
+        "about": "Sync 46 leaves distance_meters out of every day because that query timed out. A field that "
+                 "is missing means unknown, not 0: merge daily_totals per field and keep the stored distance.",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_42), ok(IOS_SYNC_46)],
+        "state": state(IOS_42_RECORDS + each("sleep", [IOS_SLEEP]),
+                       each("daily_totals", [IOS_DT_18, IOS_DT_19,
+                                             {**IOS_DT_20, **IOS_TOTALS_NO_DISTANCE[2]}])
+                       + each("activity_rings", [IOS_RINGS_19, IOS_RINGS_20])),
+    },
+    {
         "name": "backfill",
+        "level": "must",
         "about": "After sync 1842, a backfill: an empty window (one payload, window_complete true, no records), "
                  "then a window in two payloads, the first with window_complete false. It sends records the "
-                 "receiver already holds, which keyed on uuid changes nothing, and one older record.",
+                 "receiver already holds, which keyed on uuid changes nothing, and one older record. Every "
+                 "record of 1842 lies in the second window and comes again in it, so a receiver that drops what "
+                 "a complete window did not send (a MAY) holds the same.",
         "secret": SECRET,
         "requests": [ok(SYNC_1842), ok(BACKFILL_EMPTY), ok(BACKFILL_PART_1), ok(BACKFILL_PART_2)],
         "state": state(SYNC_1842_RECORDS + each("steps", [STEPS_OLD]) + each("heart_rate", [HR_3]),
                        each("daily_totals", BACKFILL_TOTALS)),
     },
     {
+        "name": "reinstall",
+        "level": "should",
+        "about": "After sync 1842 the app is reinstalled and its sequence starts again at 1. Payload 1 has a "
+                 "lower sequence than 1842 but a later timestamp: a new install, not a late payload, so its day "
+                 "applies. sequence orders payloads within one install only. Then 2, then 1 again, late: within "
+                 "the new install 2 is newer, and today's figure stays that of 2.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_1842), ok(REINSTALL_1), ok(REINSTALL_2), ok(REINSTALL_1)],
+        "state": state(SYNC_1842_RECORDS + each("steps", [STEPS_LATER, STEPS_LATEST]),
+                       each("daily_totals", [DT_18, DT_19, DT_20_F])),
+    },
+    {
+        "name": "protocol-1-1-accepted",
+        "level": "must",
+        "about": "A body with \"protocol\": \"1.1\" and fields a 1.0 receiver does not know. Major version 1: "
+                 "read it as 1.x, ignore what you do not know, and store the record as it arrived.",
+        "secret": SECRET,
+        "requests": [ok(PROTOCOL_1_1)],
+        "state": state(each("steps", [STEPS_1_1]), each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "protocol-2-refused",
+        "level": "should",
+        "about": "A body with \"protocol\": \"2.0\", correctly signed. A 1.x receiver MUST NOT read it as 1.x, "
+                 "so nothing is stored, and SHOULD answer 400 so the user sees the failure.",
+        "secret": SECRET,
+        "requests": [{"body": PROTOCOL_2, "signature": sign(SECRET, PROTOCOL_2),
+                      "expect": {"status": 400, "signature": "valid"}}],
+        "state": state(),
+    },
+    {
         "name": "wrong-secret",
+        "level": "must",
         "about": "Signed with another receiver's secret: 401, and nothing is stored.",
         "secret": SECRET,
         "requests": [refused(SYNC_1842, sign(OTHER_SECRET, SYNC_1842), "wrong")],
@@ -603,6 +861,7 @@ CASES = [
     },
     {
         "name": "missing-signature",
+        "level": "must",
         "about": "No X-Signature header on a receiver that has a secret: 401.",
         "secret": SECRET,
         "requests": [refused(SYNC_1842, None, "missing")],
@@ -610,6 +869,7 @@ CASES = [
     },
     {
         "name": "body-re-serialised",
+        "level": "must",
         "about": "The signature of sync 1842 on the same JSON written again with other spacing and key order, as "
                  "a framework that parses and serialises before the check would see it: 401. Verify over the raw "
                  "bytes as they arrived.",
@@ -619,6 +879,7 @@ CASES = [
     },
     {
         "name": "signature-without-prefix",
+        "level": "must",
         "about": "The right hex without sha256= in front: the header is compared whole, so 401.",
         "secret": SECRET,
         "requests": [refused(ANDROID_PING, sign(SECRET, ANDROID_PING)[len("sha256="):], "wrong")],
@@ -626,6 +887,7 @@ CASES = [
     },
     {
         "name": "hex-secret-used-as-text",
+        "level": "must",
         "about": "A secret that looks like hex is used as text: its UTF-8 bytes are the key.",
         "secret": HEX_SECRET,
         "requests": [ok(ANDROID_PING, HEX_SECRET)],
@@ -633,13 +895,33 @@ CASES = [
     },
     {
         "name": "hex-secret-decoded",
+        "level": "must",
         "about": "The same secret hex-decoded into 32 bytes gives another signature: 401.",
         "secret": HEX_SECRET,
         "requests": [refused(ANDROID_PING, HEX_DECODED_SIGNATURE, "wrong")],
         "state": state(),
     },
     {
+        "name": "non-ascii-secret",
+        "level": "must",
+        "about": "A secret typed by hand with letters outside ASCII. The key is the secret's UTF-8 bytes, not "
+                 "Latin-1 or a platform default.",
+        "secret": NON_ASCII_SECRET,
+        "requests": [ok(ANDROID_PING, NON_ASCII_SECRET)],
+        "state": state(),
+    },
+    {
+        "name": "signature-uppercase-hex",
+        "level": "must",
+        "about": "The right HMAC written in uppercase hex. The apps write lowercase and the header is compared "
+                 "whole: 401.",
+        "secret": SECRET,
+        "requests": [refused(ANDROID_PING, "sha256=" + sign(SECRET, ANDROID_PING)[len("sha256="):].upper(), "wrong")],
+        "state": state(),
+    },
+    {
         "name": "signed-but-not-an-object",
+        "level": "may",
         "about": "Signed correctly, but the body is a JSON array. The apps never send this. A receiver MAY answer "
                  "400 (transport.md), as the Home Assistant integration, the Stack and the reference receivers "
                  "do; this case checks that choice.",
@@ -655,8 +937,9 @@ def build() -> str:
     document = {
         "version": VECTORS_VERSION,
         "spec": SPEC_VERSION,
-        "about": "Requests as the Life Dashboard apps send them, with their X-Signature, the status a receiver "
-                 "answers, and what it holds afterwards. Built by vectors/generate.py; see vectors/README.md.",
+        "about": "Requests in the shape and bytes the Life Dashboard apps write, built by vectors/generate.py from "
+                 "the apps' documentation and code, not captured from a phone. With their X-Signature, the "
+                 "status a receiver answers, and what it holds afterwards. See vectors/README.md.",
         "signature": "X-Signature = \"sha256=\" + lowercase hex(HMAC-SHA256(key = secret as UTF-8, "
                      "message = body as UTF-8))",
         "cases": CASES,

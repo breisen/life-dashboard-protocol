@@ -9,6 +9,8 @@ A receiver can do more by answering with a signed JSON body. The apps use such a
 
 The integration implements both: the answer from 0.7.0, the signed body from 1.3.0. The [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) implements only the confirmation. The [vectors](#vectors) pin every byte of it.
 
+This page is the specification of the answer. The requirements on it apply to a receiver that implements the answer, in addition to the ones in [Conformance](README.md#conformance). Its vectors are kept in the integration's repository, where the answer was first built, and copied here unchanged.
+
 ## Contents
 
 - [Keys and signatures](#keys-and-signatures)
@@ -31,6 +33,8 @@ answer    signature   = "sha256=" + hex(HMAC-SHA256(key = k, message = answer as
 
 `k` is the 32 raw bytes of that HMAC, not its hex. The answer is signed with a key derived from the secret, never with the secret itself, so a request the app signed can never be played back to it as an answer. Hex is lowercase, and signatures are compared in constant time.
 
+A receiver that answers MUST sign the answer with `k`, never with the secret itself, MUST write the hex in lowercase, and MUST set `writeback.in_reply_to` to the request's `X-Signature` exactly as it arrived.
+
 ## What the app asks for
 
 A request that wants an answer carries a `writeback` object:
@@ -38,10 +42,10 @@ A request that wants an answer carries a `writeback` object:
 | Request | `writeback` |
 |---|---|
 | Test ping, from Android 1.32.0 and iOS 1.13.0 | `{"answer": "body"}` |
-| Health Connect payload to the Receive address, Android with Receive on | `protocol`, `types`, `history`, `answer`, and `ack` and `failed` when there is something to report |
+| Health Connect payload to the Receive address, Android with Receive on | `protocol`, `types`, `history`, `answer`, `ack` and `failed`. The two arrays are empty when there is nothing to report |
 | Heartbeat, Android with Receive on and nothing to sync | the same block, with only `timestamp`, `app_version` and `source` beside it |
 
-`"answer": "body"` asks for [the signed body](#the-signed-body). Android sends the full block only to one address per Health section, the Receive address: one that contains `/api/webhook/` or is a Home Assistant Cloud webhook on `hooks.nabu.casa`. Every other address gets the payload without the block, and Screen Time and backfill payloads never carry it.
+`"answer": "body"` asks for [the signed body](#the-signed-body). Android sends the full block only to one address per Health section, the Receive address: one that contains `/api/webhook/` or is a Home Assistant Cloud webhook on `hooks.nabu.casa`. The app asks for readings only when the user switched Receive on and that address has a signing secret: without a secret an answer could not be checked, so there is no `writeback` block. Every other address gets the payload without the block, and Screen Time and backfill payloads never carry it.
 
 ```json
 "writeback": {
@@ -49,8 +53,8 @@ A request that wants an answer carries a `writeback` object:
   "types": ["weight", "body_fat", "blood_pressure"],
   "history": false,
   "answer": "body",
-  "ack": ["sensor.bathroom_scale_weight@1790405400000"],
-  "failed": [{ "id": "sensor.bathroom_scale_body_fat@1790405400000", "code": "permission_denied" }]
+  "ack": ["sensor.bathroom_scale_weight@1795175400000"],
+  "failed": [{ "id": "sensor.bathroom_scale_body_fat@1795175400000", "code": "permission_denied" }]
 }
 ```
 
@@ -85,7 +89,9 @@ The integration answers every accepted POST with `200` and a JSON object, compac
 | `writeback.issued_at` | When the answer was made: UTC, whole seconds, `Z`. |
 | `writeback.configured` | The types the receiver has a mapping for, so the app offers a switch for exactly those. |
 | `writeback.pending` | Readings for the phone, oldest first, at most 200, only of the requested `types`. Absent when the request had no `types`. |
-| `writeback.more` | `true` when more readings wait. Absent with `pending`. |
+| `writeback.more` | `true` when more readings wait. Absent when `pending` is absent. |
+
+A receiver that puts readings in `pending` SHOULD do so only when the request's `timestamp` is within 10 minutes of its own clock, the same window the phone applies to `issued_at`. Heartbeats are never queued, so an older heartbeat is a replay; for an older sync payload, from the outbox or replayed, it answers without `pending`, and the phone asks again on its next sync. Without that check, one captured request gives repeated access to new readings ([security.md](security.md#replay)). The integration does not check this yet in 1.8.0.
 
 The Stack answers only what a confirmation needs, signed in the header:
 
@@ -101,7 +107,7 @@ Some routes drop the headers of an answer. Home Assistant Cloud hands the phone 
 {"life_dashboard_signed":1,"answer":"{\"life_dashboard\":{\"version\":\"1.3.0\",\"writeback\":1,\"signed_body\":1},\"writeback\":{...}}","signature":"sha256=<hex>"}
 ```
 
-- `answer` is the answer described above, as text, byte for byte the JSON that was signed.
+- `answer` is the answer described above, as text, byte for byte the JSON that was signed. Write it as ASCII JSON, with `\u` escapes for everything else, as the integration does: then the text the phone decodes from the outer JSON is byte for byte the text that was signed.
 - `signature` is the HMAC under `k` over the UTF-8 bytes of `answer`.
 - The `X-Signature` header, where it survives, signs the whole outer body under the same `k`.
 
@@ -111,11 +117,13 @@ The app checks `signature` over the `answer` text as it stands and only then par
 
 Both apps check the answer to a test ping when the address has a secret, in this order:
 
-1. An answer over 256 KiB is not read; the ping stands.
+1. An answer over 262144 bytes (256 KiB) is not read; the ping stands.
 2. A body with `life_dashboard_signed`: it must be `1` and carry a `signature` that matches `answer`. Otherwise the ping fails.
 3. Any other body without an `X-Signature` header: when the body has no `life_dashboard` object, the receiver does not implement this and the ping stands. When it has one with `signed_body`, the signature should have been there and the ping fails. When it has one without `signed_body`, it is an integration before 1.3.0 whose header was lost on the way: the ping stands, and the app asks the user to update the integration.
 4. Any other body with an `X-Signature` header: the header must match the body. Otherwise the ping fails.
 5. A signed answer must have `writeback.in_reply_to` equal to the ping's `X-Signature`. Then the pairing is confirmed; otherwise the ping fails, since the answer belongs to another request.
+
+A hop that removes both the signature and the `life_dashboard` object can turn a confirmation into a plain delivery, never the other way round.
 
 The ping check looks at neither `life_dashboard.writeback` nor the age of `issued_at`, which is what lets the Stack confirm with the short answer above.
 
@@ -123,7 +131,7 @@ The ping check looks at neither `life_dashboard.writeback` nor the age of `issue
 
 Only the Android app reads `pending`, and only at the Receive address. It checks the answer in this order and writes nothing when one step fails:
 
-1. The body is at most 262144 bytes.
+1. The body is at most 262144 bytes (256 KiB).
 2. The signature, as in steps 2 to 4 above.
 3. `life_dashboard.writeback` is `1`.
 4. `writeback.in_reply_to` equals the `X-Signature` of this request.
@@ -169,16 +177,13 @@ Sending a reading again is harmless: Health Connect keeps one record per `id` an
 | `rate_limited` | Health Connect's quota | Yes |
 | `hc_unavailable` | Health Connect did not answer in time or answered with an error | Yes |
 
-Records the app wrote this way carry the app's own package as `source`. The app leaves them out of its outgoing payloads and out of `deleted_records`, so what came from the receiver never goes back to it. Details, such as Health Connect's own limits for blood pressure, are in the Android app's [webhook.md](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#inbound-what-the-integration-may-send-back).
+Records the app wrote this way carry the app's own package as `source`. The app leaves them out of its outgoing payloads and out of `deleted_records`, so what came from the receiver never goes back to it. Details, such as Health Connect's own limits for blood pressure, are in the Android app's [webhook.md](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/webhook.md#inbound-what-the-integration-may-send-back).
 
 The iOS app writes nothing into Apple Health. It sends `writeback` only on the test ping, with `answer` alone, and reads only the confirmation.
 
 ## A receiver that does not implement this
 
-Answer `2xx` with any body and:
-
-- no `X-Signature` header on the answer. Echoing the request's header, or signing with the secret itself, makes the app's check fail;
-- no `life_dashboard_signed` key in the body, and no `life_dashboard` object with `signed_body`.
+Respond with `2xx` and any body that meets R12: no `X-Signature` header on the response (echoing the request's header, or signing with the secret itself, makes the app's check fail), no `life_dashboard_signed` key in the body, and no `life_dashboard` object with `signed_body`. A `life_dashboard` object without `signed_body` is allowed, and the ping stands.
 
 Ignore the `writeback` object in requests. The reference receivers in [receivers/](../receivers/) do exactly this.
 

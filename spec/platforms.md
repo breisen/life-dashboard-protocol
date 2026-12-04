@@ -31,7 +31,7 @@ Two apps send this protocol: the Android app reads Health Connect and the phone'
 | Test ping | Yes | Yes |
 | `writeback` on sync payloads, heartbeats | Yes, to a receiver that [answers](answers.md) | No: only the test ping carries `writeback` |
 | `uuid` | Health Connect record id, lower case; `<record id>#<epoch ms>` for per-sample types | HealthKit sample UUID, upper case |
-| Record `source` | Package name: `com.fitbit.FitbitMobile` | Name in Apple Health: `Apple Watch`, often with the owner's name in it |
+| Record `source` | Package name: `com.fitbit.FitbitMobile` | The name Apple Health shows for the app or device: `Apple Watch`, often with the owner's name in it. Not a stable id: it changes when the user renames the device |
 | Timestamps | With or without a fraction of 3, 6 or 9 digits | Whole seconds |
 | Numbers | Always a decimal point: `97.0` | Rounded per field, trailing zeros dropped: `97` |
 | `Content-Type` | `application/json; charset=utf-8` | `application/json` |
@@ -59,9 +59,9 @@ In `daily_totals`, `elevation_gained_meters` and `wheelchair_pushes` come from A
 
 | Key | Android | iOS |
 |---|---|---|
-| `exercise.type` | Health Connect's constant as digits: `"56"`. The name is in `name`: `"running"` | A name: `"running"`, `"hiit"`, `"other"`. The names come from HealthKit and do not always match Android's `name` |
+| `exercise.type` | Health Connect's constant as digits: `"56"`. The name is in `name`: `"running"` | A name: `"running"`, `"hiit"`, `"other"`. The names come from HealthKit and do not always match Android's `name`; [exercise-types.md](exercise-types.md) lists both and which ones mean the same activity |
 | `exercise` | Also `name`, `title`, `segments`, `laps` | None of those four |
-| `exercise.kcal`, `exercise.meters` | What the app that wrote the session recorded between its start and end. A total of 0 is left out | HealthKit's own figures for the workout |
+| `exercise.kcal`, `exercise.meters` | What the app that wrote the session recorded between its start and end. A total of 0 is left out, and so is a figure the app ran out of time to ask for in that sync | HealthKit's own figures for the workout. A total of 0 is left out |
 | `heart_rate_variability_millis` | RMSSD | SDNN. Not the same number |
 | `sleep.stages[].stage` | `unknown`, `awake`, `sleeping`, `out_of_bed`, `light`, `deep`, `rem`, `awake_in_bed` | `unknown`, `awake`, `sleeping`, `light`, `deep`, `rem`, `in_bed` |
 | `sleep.stages[]` | No `uuid` or `source` | Each stage has the `uuid` and `source` of its sample |
@@ -78,10 +78,10 @@ iOS rounds each number to a fixed number of decimals: 3 for `meters`, `liters` a
 
 ## Records iOS builds itself
 
-Apple Health has no record for some things Health Connect has one for. The iOS app builds them, and gives them a `uuid` that stays the same while they grow:
+Apple Health has no record for some things Health Connect has one for. The iOS app builds them, and derives their `uuid` from their first sample. It stays the same while a night or a period grows at its end, and changes in the cases [behaviour.md](behaviour.md#sleep) lists, so the same night can arrive under a second `uuid`:
 
-- **Sleep sessions.** Stage samples are grouped into a session; a gap of more than 1 hour starts a new one. The session's `uuid` is derived from its earliest stage, and its `source` is the app or device that recorded most of the night. A night that was sent and then grew comes again under the same `uuid`: replace it.
-- **Menstruation periods.** Derived from consecutive flow days, where a gap of up to 48 hours bridges one missed day. The `uuid` comes from the first flow day. A period that grew comes again under the same `uuid`.
+- **Sleep sessions.** The sleep samples of every app and device are sorted by start and grouped into sessions: a sample that starts more than 1 hour after the end of the sample before it starts a new session, also when an `in_bed` sample spans the gap, so two sessions of one night can overlap. The session's `uuid` is derived from its earliest stage. Its `source` is the app or device with the most time in the session, not counting `in_bed` unless the session has nothing else. A night that was sent and then grew at its end comes again under the same `uuid`: replace it.
+- **Menstruation periods.** Derived from consecutive flow days, where a gap of up to 48 hours bridges one missed day. The `uuid` comes from the first flow day. A period that grew at its end comes again under the same `uuid`. A sync looks back 14 days, so a longer period gets a new `uuid` for the part it sees.
 - **Blood pressure.** One record per reading, with the `uuid` of its systolic sample. A value without its other half is not sent.
 - **Nutrition.** One record per food, with the `uuid` of its energy sample, or else of its protein, carbohydrate or fat sample.
 - **Activity rings.** One record per local day, without `uuid`.
@@ -91,10 +91,10 @@ Apple Health has no record for some things Health Connect has one for. The iOS a
 The shape is the same: `deleted_records` with `type` and `uuid`. The differences:
 
 - Every sample has its own `uuid`. Match it exactly; the `<record id>#` prefix rule is for Android.
-- A sleep deletion names a stage, by `stages[].uuid`, not the session. Drop that stage, or wait for the session to come again.
+- A sleep deletion names a stage, by `stages[].uuid`, not the session, and the session is not sent again because of it. Remove the stage from the session that holds it and recompute; drop the session when no stage is left. See [behaviour.md](behaviour.md#sleep).
 - An active energy sample is part of `active_calories` and of `total_calories`, so its deletion is named under both.
 - A blood pressure reading is named by its systolic sample, a food by the sample its `uuid` comes from. A deletion can therefore name a `uuid` no record carried. Ignore a `uuid` you do not have.
-- `menstruation_period` and `activity_rings` never appear in `deleted_records`. A day of rings that changed is sent again.
+- `menstruation_period` and `activity_rings` never appear in `deleted_records`. A day of rings that changed is sent again. A period whose flow days were all deleted is not named: its flow days are.
 - A deletion can arrive twice, but is not lost: it stays on the phone until a payload that carries it was delivered or queued.
 
 ## Buckets
@@ -109,7 +109,8 @@ The [transport](transport.md) is the same. The differences a receiver can notice
 
 | | Android | iOS |
 |---|---|---|
-| Plain `http://` | After the user allows it | Only to a home network address: an IP address, a `.local` name or a name without a dot |
+| Plain `http://` | After the user switches it on, for every address | To an IP address (a public one too), a `.local` name or a name without a dot. Other names are refused by iOS |
+| Server certificate | Trusted by the system's certificate authorities; ones the user installed are not trusted | Trusted by iOS, which includes a certificate authority profile the user installed and fully trusted |
 | A payload refused with `400`, `413` or `422` | Offered again on every sync for a week, then dropped | Offered again once a day. Dropped once it is older than 7 days and a delivery of it fails again |
 | A payload that fails with another status (`401`, `5xx`, ...) | Kept until it is delivered | Dropped once it is older than 7 days and the receiver answers it with a failure again. Kept while the receiver does not answer at all |
 | Screen Time in the outbox | Only the newest failed payload is kept | Not applicable |
@@ -117,10 +118,13 @@ The [transport](transport.md) is the same. The differences a receiver can notice
 
 ## Older app versions
 
-Spec 1.0 describes Android 1.36.0 and iOS 1.15.0. Phones that were not updated, and payloads that waited in an outbox, can still send what an older version built. `app_version` says which. Everything an older version lacks is optional in this spec, so a receiver that follows it handles them. The cases worth knowing:
+Version 1.0 describes Android 1.36.0 and iOS 1.15.0 and later. Phones that were not updated, and payloads that waited in an outbox, can still send what an older version built. `app_version` says which, except on a test ping from Android before 1.22.0. A receiver that does not rely on optional fields (R5) handles them. The cases worth knowing:
 
 | Missing | Before |
 |---|---|
+| `uuid` and `source` on records | Android 1.6.0, iOS 1.1.0 |
+| `uuid` on `sleep` | iOS 1.4.0 |
+| `uuid` on `menstruation_period` | iOS 1.5.0 |
 | `sequence` | Android 1.18.0 (Screen Time: 1.21.0), iOS 1.6.0 |
 | `deleted_records`, `deletions_unavailable`, `window_complete` | Android 1.18.0 |
 | `timezone` | Android 1.27.0, iOS 1.9.0 |
@@ -131,7 +135,7 @@ Spec 1.0 describes Android 1.36.0 and iOS 1.15.0. Phones that were not updated, 
 | `exercise.kcal`, `exercise.meters` | Android 1.36.0, iOS 1.15.0 |
 | `slots`, `slot_minutes` | Android 1.35.0 |
 | `writeback` on a test ping | Android 1.32.0, iOS 1.13.0 |
-| `app_version` on a test ping | Android 1.22.0 |
+| `app_version` on a test ping | Android 1.22.0. The schema requires `app_version`, so such a ping does not validate; a receiver stores nothing from a ping either way |
 
 Android 1.18.0 through 1.21.0 could name a `uuid` in `deleted_records` and send it as a record in the same payload. Applying deletions before records, as [behaviour.md](behaviour.md#deletions) says, handles that.
 

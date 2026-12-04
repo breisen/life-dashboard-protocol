@@ -4,6 +4,8 @@ A receiver can let a user connect a phone by scanning one QR code. The code is a
 
 The [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha) and the [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) hand out these codes. The [Android app](https://github.com/owen282000/life-dashboard-companion-app) and the [iOS app](https://github.com/owen282000/life-dashboard-companion-app-ios) read them. This page is the whole format: a receiver can build a code in any language without a library.
 
+Pairing is an optional part of the protocol. The requirements on this page apply to a receiver that hands out pairing codes, in addition to the ones in [Conformance](README.md#conformance). [The link](#the-link), [Fields](#fields), [Encoding](#encoding) and [The secret](#the-secret) are the format. The other sections describe what the apps do with a link today; the text the apps show can change in any app release.
+
 ## Contents
 
 - [What a code does](#what-a-code-does)
@@ -44,27 +46,29 @@ The apps read the same fragment behind their own scheme as well:
 lifedashboard://pair#v=1&url=<address>&secret=<secret>
 ```
 
-Put the `https` form in a QR code. A phone camera knows what to do with an `https` link: on Android it opens the app directly (an App Link verified for `owen282000.github.io` with the path prefix `/life-dashboard-companion-app/pair`), and without the app it opens the [landing page](#the-landing-page). The `lifedashboard://` form is for a button on a web page that is already open on the phone; it does nothing when the app is not installed.
+A receiver MUST put the `https` form in a QR code. A phone camera knows what to do with an `https` link: on Android it opens the app directly (an App Link verified for `owen282000.github.io` with the path prefix `/life-dashboard-companion-app/pair`), and without the app it opens the [landing page](#the-landing-page). This address is part of version 1 of the link and does not change within it.
+
+The `lifedashboard://` form is for a button on a web page that is already open on the phone; it does nothing when the app is not installed. It hands the secret to whichever app on the phone claims the scheme, see [security.md](security.md#the-pairing-link), so prefer the `https` form and the in-app scanner.
 
 ## Fields
 
 | Field | Required | Value |
 |---|---|---|
-| `v` | yes | `1`, the format version. Any other value is refused: "This code was made by a newer version. Update the app and scan again." |
+| `v` | yes | `1`, the format version. A code MUST carry `v=1`. The apps refuse any other value: "This code was made by a newer version. Update the app and scan again." |
 | `url` | yes | The webhook address the app posts to: an absolute `https://` or `http://` URL with a host, at most 2048 characters, with no whitespace and no comma. |
 | `secret` | yes | The HMAC signing secret, used as text. Not empty, at most 512 characters, no whitespace. See [The secret](#the-secret). |
 | `name` | no | What the confirmation sheet calls the receiver: "Example Health wants to receive your data at:". Control characters are removed, spaces at either end trimmed, and it is cut at 64 characters. Without it the sheet says "A receiver wants your data at:". It is a claim, not an identity: the sheet always shows the host of `url` next to it. |
 | `sources` | no | The sections the receiver accepts, comma separated: `health_connect`, `screen_time`. Unknown values are ignored. Absent or empty means both. |
 
-Field order does not matter. Fields the app does not know are ignored, so a newer generator can add one without breaking older apps. A field that appears twice keeps its last value.
+A code MUST keep `url` and `secret` within the limits above, since the apps refuse a code that breaks them. Field order does not matter. Fields the app does not know are ignored, so a newer generator can add one without breaking older apps. A field that appears twice keeps its last value.
 
 `sources` names sections of the Android app. `health_connect` is the Health section on both platforms, also on iOS where the data comes from Apple Health. A code whose `sources` names nothing the app knows is refused: "This receiver does not accept anything this app can send."
 
-There is no field for a phone label or a user. A receiver that tells phones or users apart puts that in `url`, for example `https://health.example.com/webhook/u/42`, as the Stack does with `/webhook/<label>`.
+There is no field for a phone label or a user. A receiver that tells phones apart puts that in `url`, as the Stack does with `/webhook/<label>`, for example `https://health.example.com/webhook/7f3c9a2e5b`. Such a path is a routing key, not a credential: make it hard to guess, and give every person their own secret, since the signature does not cover the URL ([security.md](security.md#one-secret-per-person)).
 
 ## Encoding
 
-Percent-encode every value completely, nothing left "safe": `:`, `/`, `?`, `&`, `=`, `+`, `,`, `#` and space included. Python's `urllib.parse.quote(value, safe="")` and JavaScript's `encodeURIComponent(value)` do this. Write each field as `key=value` and join them with `&`.
+A code MUST percent-encode each value so that none of the characters the fragment uses as separators is left as it is: `&`, `=`, `#`, `+`, `,` and space, and also `:`, `/` and `?`. Python's `urllib.parse.quote(value, safe="")` and JavaScript's `encodeURIComponent(value)` both do that; `encodeURIComponent` leaves a few more characters (`!'()*`) as they are, which the apps decode either way, so the two can give different links for the same secret. Write each field as `key=value` and join them with `&`.
 
 - The app splits the fragment on `&`, then each part on its first `=`, and decodes after. An encoded `&` or `=` inside `url` therefore never ends a field, so an address with a query string such as `?user=42&key=abc` survives.
 - A space is `%20`. Do not use form encoding (`URLSearchParams`, or `urlencode` without `quote_via=quote`), which writes a space as `+`. The apps read `+` as a plus sign, because a secret can contain one.
@@ -104,9 +108,11 @@ function pairingLink(webhookUrl, secret, { name, sources } = {}) {
 
 A browser never sends the part after the `#` to a server ([RFC 3986, section 3.5](https://www.rfc-editor.org/rfc/rfc3986#section-3.5)). When a code is opened in a browser, on a phone without the app or on an iPhone, the landing page loads from GitHub Pages, but the secret in the fragment stays on the phone. It never reaches GitHub Pages, a proxy or an access log. Every value is in the fragment, the version included, so the link itself has no query.
 
+The browser itself can still keep the link: a link opened in a browser can end up in its history, and in history that the browser syncs to an account. Scanning inside the app keeps it out of the browser altogether. Treat a code that was opened in a browser like a password that was typed into one, and rotate it when in doubt.
+
 ## How the app reads a link
 
-Both apps read a scanned or opened link the same way ([PairingLink.kt](https://github.com/owen282000/life-dashboard-companion-app/blob/main/app/src/main/java/com/owen282000/lifedashboard/PairingLink.kt), [PairingLink.swift](https://github.com/owen282000/life-dashboard-companion-app-ios/blob/main/LifeDashboardCompanion/Models/PairingLink.swift)):
+Both apps read a scanned or opened link the same way ([PairingLink.kt](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/app/src/main/java/com/owen282000/lifedashboard/PairingLink.kt), [PairingLink.swift](https://github.com/owen282000/life-dashboard-companion-app-ios/blob/1.15.0/LifeDashboardCompanion/Models/PairingLink.swift)):
 
 1. Trim the text and split it at the first `#`, by hand. URL parsers decode the fragment, which would turn an encoded `&` into a separator, and refuse a literal space that a link copied from an address bar can carry.
 2. Check the part before the `#`. It is a pairing link when it is `https://owen282000.github.io/life-dashboard-companion-app/pair` (host and path compared without case, trailing `/` ignored) or `lifedashboard://pair` (also `lifedashboard:pair`). Anything else is not a pairing link: the scanner keeps looking, and an opened link is ignored.
@@ -126,11 +132,11 @@ The iOS app also refuses an address with a user name or password in it (`https:/
 
 The secret is the only thing that proves a request comes from the phone that scanned the code.
 
-- Generate it on the receiver with a cryptographic random generator, at least 32 bytes. The integration and the Stack use `secrets.token_hex(32)`, 64 hex characters. `secrets.token_urlsafe(32)` or `crypto.randomBytes(32).toString("base64url")` work as well.
+- A receiver that generates a secret MUST take it from a cryptographically secure random generator, with at least 128 bits of entropy; 32 bytes is recommended. The integration and the Stack use `secrets.token_hex(32)`, 64 hex characters. `secrets.token_urlsafe(32)` or `crypto.randomBytes(32).toString("base64url")` work as well.
 - Keep it within what the apps accept: at most 512 characters and no whitespace. Printable ASCII avoids every encoding question.
 - The app uses it as text: the HMAC key is its UTF-8 bytes. A secret that looks like hex or base64 is not decoded ([transport.md](transport.md#signature)).
-- Give every user, or every phone, their own address or their own secret, so one code cannot sign data for someone else.
-- Never log the link or the fragment. The fragment is not in a web server's access log by design; keep it out of application logs too.
+- Give every person their own secret. A separate address is not enough: the signature does not cover the URL, so whoever holds a secret can sign data for every address that accepts it. Several phones of one person may share a secret.
+- A receiver MUST NOT log the link or the fragment. The fragment is not in a web server's access log by design; keep it out of application logs too.
 - Let users rotate it: a new secret makes a new code, and scanning that code replaces the old secret on the phone.
 
 ## On the phone
@@ -160,28 +166,29 @@ The receiver checks the signature as on every request and answers:
 - **`401`** for a signature that does not match, as for every request.
 - Anything else, or no answer, shows that the ping failed with the reason, such as the HTTP status, and a **Try again** button. The pairing stays saved, so the user can fix the address or the network and try again later.
 
-A receiver MUST NOT store a test ping as data. It is a good moment to mark the user as connected.
+The test ping stores no records (R6). A receiver can use it to show the user that the phone is connected.
 
-The app reads the body of the answer to a ping only to check a signed answer ([answers.md](answers.md)). A receiver that does not implement it answers without an `X-Signature` header and without the keys `life_dashboard` and `life_dashboard_signed` in its body; then any `2xx` stands. When the answer is signed, the app checks the signature and that the answer names this ping: a match confirms the pairing (the iOS sheet then says confirmed instead of delivered), and a mismatch fails the ping.
+The app reads the body of the response to a ping only to check a signed answer ([answers.md](answers.md)). A receiver that does not implement it follows [transport.md](transport.md#test-ping) (R12); then any `2xx` stands. When the answer is signed, the app checks the signature and that the answer names this ping: a match confirms the pairing (the iOS sheet then says confirmed instead of delivered), and a mismatch fails the ping.
 
 ## The landing page
 
-[`https://owen282000.github.io/life-dashboard-companion-app/pair`](https://owen282000.github.io/life-dashboard-companion-app/pair) is the page a code points at. It is the fallback, shown when the link is opened in a browser: on a phone without the app, in a browser that does not verify App Links, and always on an iPhone. It is a static page in the Android app's repository ([docs/pair/index.html](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/pair/index.html)), and it makes no request at all: no fetch, no fonts, no analytics, and a `no-referrer` policy.
+[`https://owen282000.github.io/life-dashboard-companion-app/pair`](https://owen282000.github.io/life-dashboard-companion-app/pair) is the page a code points at. It is the fallback, shown when the link is opened in a browser: on a phone without the app, in a browser that does not verify App Links, and always on an iPhone. It is a static page in the Android app's repository ([docs/pair/index.html](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/pair/index.html)), and it makes no request at all: no fetch, no fonts, no analytics, and a `no-referrer` policy.
 
 - It reads the fragment with JavaScript, checks that `v` is `1` and that `url` has a host and `secret` is not empty, and shows "Pair Life Dashboard with <name> at <host>". Otherwise it says the link is not a pairing link.
 - It hands the fragment to the app unchanged. On Android the button is an `intent://pair#<fragment>#Intent;scheme=lifedashboard;package=com.owen282000.lifedashboard;S.browser_fallback_url=...;end` link; when the app is missing, Android comes back to the page with `?missing=1` and without the secret, and the page points at the store. On an iPhone or iPad the button is `lifedashboard://pair#<fragment>`; when the page is still in front shortly after the tap, the app is missing and the page points at the App Store.
-- Once the buttons hold the fragment, it removes the fragment from the address bar and the current history entry, so the secret is not shown in the tab or brought back by a reload.
+- On Android a second button, **Open in the app (other browsers)**, is a bare `lifedashboard://pair#<fragment>` link for browsers that do not handle `intent://`. Unlike the first, it is not pinned to the app's package, see [security.md](security.md#the-pairing-link).
+- Once the buttons hold the fragment, it removes the fragment from the address bar and the current history entry, so the secret is not shown in the tab or brought back by a reload. What the browser recorded before that stays in its history.
 - Opened without a fragment, it says what the page is for.
 
-A receiver does not host this page. It only builds links that point at it.
+The page reads the secret to build its buttons. It is as trustworthy as the repository it is served from. A receiver does not host this page. It only builds links that point at it.
 
 ## iOS
 
 The iOS app reads the same links, with these differences:
 
-- **Health only.** iOS has no screen time to send. A code must accept `health_connect`: leave `sources` out, or include it.
-- **The camera opens the landing page first.** The iOS app registers the `lifedashboard` scheme, not a universal link for `owen282000.github.io`, so the iPhone camera opens the `https` link in Safari, and the page's **Open in the app** button hands the code to the app. Scanning inside the app skips that step.
-- **Plain HTTP only to a home network.** App Transport Security is fixed in the app, which allows plain HTTP only to local addresses. Instead of a switch, the sheet predicts what iOS will do: a private IP address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `100.64.x.x` to `100.127.x.x` for Tailscale, loopback, link local, IPv6 unique local and link local), a `.local` name or a name without a dot work. Plain HTTP to a public IP address is allowed by iOS, and the sheet treats it as readable by anyone on the way. Plain HTTP to a name like `ha.lan` is refused by iOS on every request, and the sheet says so before anything is saved. Use `https` and none of this applies.
+- **Health only.** iOS has no screen time to send. A code for an iPhone MUST accept `health_connect`: leave `sources` out, or include it.
+- **The camera opens the landing page first.** The iOS app registers the `lifedashboard` scheme, not a universal link for `owen282000.github.io`, so the iPhone camera opens the `https` link in Safari, and the page's **Open in the app** button hands the code to the app. Scanning inside the app skips that step. A custom scheme is not reserved for one app: another app on the phone that registers `lifedashboard` could receive the code, secret included. Scanning inside the app (**Scan a pairing code**) never leaves the app and avoids that.
+- **Plain HTTP to IP addresses and local names.** App Transport Security is fixed in the app, which allows plain HTTP to local networking, and iOS does not apply it to IP addresses. Instead of a switch, the sheet predicts what iOS will do: a private IP address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `100.64.x.x` to `100.127.x.x` for Tailscale, loopback, link local, IPv6 unique local and link local), a `.local` name or a name without a dot work. Plain HTTP to a public IP address is allowed by iOS, and the sheet treats it as readable by anyone on the way. Plain HTTP to a name like `ha.lan` is refused by iOS on every request, and the sheet says so before anything is saved. Use `https` and none of this applies.
 - **Home Assistant hint.** When the ping is delivered but not confirmed by a signed answer and the address looks like a Home Assistant webhook (`/api/webhook/` in the path, or `hooks.nabu.casa`), the sheet mentions that the integration's entry for this phone may have been deleted, since Home Assistant answers `200` to a webhook it no longer knows.
 
 ## What a receiver shows
@@ -189,13 +196,15 @@ The iOS app reads the same links, with these differences:
 A receiver that hands out codes shows, to the signed-in user only:
 
 - **The QR code** of the `https` link. Error correction M and a quiet zone of four modules scan well from a laptop screen; show it at least 4 cm (about 250 CSS pixels) wide, dark on light. A link with a 64 character secret and a local address makes a code of 61 to 69 modules across (QR version 11 to 13), which phone cameras read well at that size. The integration and the Stack use error correction M.
-- **Short steps**, such as the integration's: "Tap **Scan a pairing code** in the app, or point the phone's camera at the code. Check what it fills in and tap **Pair**. Tap **Sync Now**."
+- **Short steps**, such as the integration's: "Tap **Scan a pairing code** in the app, or point the phone's camera at the code. Check what it fills in and tap **Pair**. Tap **Sync Now**." The steps SHOULD put the in-app scanner first, for the reason under [iOS](#ios).
 - **The address and the secret as text**, behind a fold, for a user who cannot scan: both can be pasted into the app's settings by hand.
 - **Whether it worked.** Mark the phone as connected when the first validly signed request arrives, the test ping included.
 
 And it keeps the code private:
 
 - Anyone who sees the code can sign data as that user. Show it only after sign-in, or only on the user's own network: the Stack serves its `/pair` page only to private addresses and refuses requests that came through a proxy.
+- Serve the page with `Cache-Control: no-store`, and keep the code out of emails, notifications, logs and screenshots in documentation. A screenshot or a shared screen is a copy of the secret.
+- Show the code on request, not on every visit, and offer a new secret in the same place: rotating is the answer to a code that someone else saw.
 - Check what the apps would refuse before showing a code: an address over 2048 characters, with whitespace, a comma, credentials or a non-ASCII host, or a secret over 512 characters or with whitespace. The Stack names the problem instead of showing a code that the phone refuses.
 - An address a phone cannot reach (`localhost`, `127.0.0.1`) makes a code that pairs but whose test ping fails. A plain `http://` address with a dotted name that is not `.local` pairs on Android but not on an iPhone.
 
