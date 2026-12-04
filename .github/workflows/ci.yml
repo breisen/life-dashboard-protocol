@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  vectors:
+    name: Vectors and schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: payloads.json is what generate.py builds
+        run: python vectors/generate.py --check
+      - run: pip install jsonschema rfc3339-validator
+      - name: Every payload vector validates against the schema
+        run: python vectors/check_schema.py schema/payload.schema.json
+
+  python:
+    name: Python receiver
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pytest
+      - run: pytest -q receivers/python
+
+  typescript:
+    name: TypeScript receiver (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+        working-directory: receivers/typescript
+
+  dashes:
+    name: No em or en dashes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Search every tracked file
+        shell: python
+        run: |
+          import subprocess, sys
+          # The characters, their JSON escapes and their HTML entities, built up so this file passes too.
+          banned = [chr(0x2013), chr(0x2014), "\\" + "u2013", "\\" + "u2014", "&" + "ndash;", "&" + "mdash;"]
+          found = 0
+          for path in subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, check=True).stdout.decode().split("\0"):
+              if not path:
+                  continue
+              try:
+                  text = open(path, encoding="utf-8").read()
+              except (UnicodeDecodeError, IsADirectoryError):
+                  continue
+              for number, line in enumerate(text.splitlines(), 1):
+                  if any(mark in line for mark in banned):
+                      print(f"{path}:{number}: {line.strip()[:120]}")
+                      found += 1
+          if found:
+              print(f"{found} lines with an em or en dash. Use a hyphen, a colon or a comma, or rewrite the sentence.")
+              sys.exit(1)
+          print("No em or en dashes.")

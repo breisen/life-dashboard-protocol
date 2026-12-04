@@ -1,0 +1,8 @@
+The text of the Life Dashboard Protocol specification (README.md, CHANGELOG.md, ADOPTERS.md and
+everything under spec/) is licensed under the Creative Commons Attribution 4.0 International
+licence (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/legalcode
+
+Copyright (c) 2026 Owen Vogelaar
+
+The schema, the vectors and the reference receivers (schema/, vectors/, receivers/) are licensed
+under the MIT licence in LICENSE.
