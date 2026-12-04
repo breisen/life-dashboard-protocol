@@ -6,7 +6,9 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 ## [Unreleased]
 
-Nothing yet.
+Tooling only: the specification, the schema and the vectors are unchanged.
+
+- **Vectors**: [check_receiver.py](vectors/check_receiver.py) posts the payload vectors to a running receiver and checks the status of every request and that no response looks like a signed answer (R12). It cannot see what a receiver stores. [Check your receiver in CI](vectors/README.md#check-your-receiver-in-ci) has an example workflow for GitHub Actions and the schema check for your own sample payloads. CI runs it against both reference receivers.
 
 ## [1.0.0] - 2026-12-04
 

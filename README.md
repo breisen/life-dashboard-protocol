@@ -101,6 +101,7 @@ To write a receiver, follow the reading order in [Start here](spec/README.md#sta
 | [Answers](spec/answers.md) | Optional: a signed response back to the phone |
 | [JSON Schema](schema/payload.schema.json) | A schema for every request body |
 | [Test vectors](vectors/) | Bodies, secrets and signatures to run your receiver against |
+| [Check your receiver in CI](vectors/README.md#check-your-receiver-in-ci) | A script that posts the vectors to your running receiver, with an example workflow |
 
 ## Implementations
 

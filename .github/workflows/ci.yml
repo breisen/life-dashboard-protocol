@@ -80,6 +80,30 @@ jobs:
         if: matrix.node == '24'
         run: npm ci --no-audit --no-fund && npm run typecheck
 
+  checker:
+    name: check_receiver.py against both reference receivers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # The oldest the script promises.
+          python-version: "3.11"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Python receiver, every case, started by the checker
+        run: python vectors/check_receiver.py --level may --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db :memory:"
+      - name: TypeScript receiver, every case, started by the checker
+        run: python vectors/check_receiver.py --level may --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port}"
+      - name: TypeScript receiver started on its own, as in the example in vectors/README.md
+        env:
+          LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
+        run: |
+          node receivers/typescript/receiver.ts --host 127.0.0.1 --port 8765 &
+          python vectors/check_receiver.py http://127.0.0.1:8765/ --wait 30 --level may
+
   lint:
     name: Workflows
     runs-on: ubuntu-latest

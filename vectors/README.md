@@ -9,6 +9,7 @@ The payload vectors are not captured from a phone. [generate.py](generate.py) bu
 | [payloads.json](payloads.json) | Payload vectors: signatures, rejections and the rules of [behaviour.md](../spec/behaviour.md) |
 | [generate.py](generate.py) | Builds `payloads.json`. Standard library only, deterministic |
 | [check_schema.py](check_schema.py) | Validates every body in `payloads.json` against the schema |
+| [check_receiver.py](check_receiver.py) | Posts the cases to a running receiver and checks the statuses, see [Check your receiver in CI](#check-your-receiver-in-ci) |
 | [requirements.txt](requirements.txt) | The pinned packages `check_schema.py` needs |
 | [answers/](answers/) | The optional [signed answer](../spec/answers.md): the integration's vectors, with [SHA256SUMS](answers/SHA256SUMS) |
 
@@ -110,6 +111,74 @@ for case in vectors["cases"]:
 ```
 
 To run the `must` cases alone, skip every case whose `level` is not `must`.
+
+## Check your receiver in CI
+
+[check_receiver.py](check_receiver.py) posts the cases to a receiver that runs, with the exact bytes and headers of each request, and checks what the responses show. One file, Python 3.11 or newer, standard library only, so it works for a receiver in any language.
+
+```sh
+python3 vectors/check_receiver.py --list                                     # the cases, their level and secret
+python3 vectors/check_receiver.py http://127.0.0.1:8765/ --secret "$SECRET"  # a receiver that runs already
+python3 vectors/check_receiver.py --start "./my-receiver --port {port}"      # one it starts itself
+```
+
+It checks, for every request:
+
+- the status: any `2xx` where the case says `200`, exactly `401` for a missing or wrong signature, exactly `400` where the case says `400`. It waits 10 seconds for a response, as the apps do, and follows no redirect.
+- that no response has an `X-Signature` header, a `life_dashboard_signed` key or a `life_dashboard` object with `signed_body` (R12). A receiver that implements the [signed answer](../spec/answers.md) passes `--signed-answer` to skip this.
+
+It cannot check what the receiver stores, because HTTP does not show it. A receiver that answers `2xx` to every validly signed body passes the cases that are about storage: the same record twice, deletions, tombstones, late payloads, merged `daily_totals`, iOS nights, a test ping that stores nothing. Compare `state` for those in your own tests, as in [Using them](#using-them) and the tests of the [reference receivers](../receivers/).
+
+`--level must` is the default; `--level should` adds the SHOULD cases and `--level may` all of them. `--case` runs one case, `--header 'Authorization: Bearer ...'` adds a header to every request. The exit status is `0` when every case run passes, `1` when one fails, and `2` when the receiver cannot be reached or started.
+
+### Secrets
+
+The cases use three secrets: most use one, `hex-secret-used-as-text` and `hex-secret-decoded` a 64-character hex string, and `non-ascii-secret` one outside ASCII. `--list` prints them. They are test values: never give one to a phone.
+
+- With a URL, start the receiver with the secret you pass as `--secret` or `LIFE_DASHBOARD_SECRET`. Cases signed with another secret are skipped and listed.
+- With `--start`, the checker starts the receiver once per secret, with `LIFE_DASHBOARD_SECRET` set to it and `{port}` in the command replaced by a free port, and stops it afterwards. Every case runs. A receiver that reads its secret elsewhere gets it from the command, such as `--start 'MY_SECRET="$LIFE_DASHBOARD_SECRET" ./my-receiver --port {port}'`.
+
+### In GitHub Actions
+
+A workflow in your repository, with your receiver's start command in place of `./my-receiver`. `PROTOCOL` pins the version of the protocol you follow; the vectors at that tag do not change. `check_receiver.py` is not in the `1.0.0` tag, so `CHECKER` takes it from `main` until a release has it.
+
+```yaml
+name: Life Dashboard Protocol
+
+on: [push, pull_request]
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    env:
+      PROTOCOL: "1.0.0"
+      CHECKER: main
+      # The secret most cases are signed with: a test value from payloads.json.
+      LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the checker and the vectors
+        run: |
+          raw=https://raw.githubusercontent.com/owen282000/life-dashboard-protocol
+          curl -fsSL -o check_receiver.py "$raw/$CHECKER/vectors/check_receiver.py"
+          curl -fsSL -o payloads.json "$raw/$PROTOCOL/vectors/payloads.json"
+      - name: Start the receiver
+        run: ./my-receiver --port 8765 &
+      - name: Check it against the MUST cases
+        run: python3 check_receiver.py http://127.0.0.1:8765/ --wait 60 --vectors payloads.json
+```
+
+This skips the three cases with another secret. To run them too, let the checker start the receiver: `python3 check_receiver.py --start "./my-receiver --port {port}" --vectors payloads.json`.
+
+### Your own payloads against the schema
+
+The other half: the sample payloads in your tests should be ones the apps can send. Validate them against the schema by its `$id`, at the same tag:
+
+```sh
+pip install jsonschema==4.26.0 rfc3339-validator==0.1.4
+curl -fsSLO "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/1.0.0/schema/payload.schema.json"
+python3 -c 'import json, sys, jsonschema as j; v = j.Draft7Validator(json.load(open("payload.schema.json")), format_checker=j.Draft7Validator.FORMAT_CHECKER); [v.validate(json.load(open(p))) for p in sys.argv[1:]]' tests/payloads/*.json
+```
 
 ## Changing them
 

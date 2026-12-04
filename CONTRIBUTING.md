@@ -36,6 +36,7 @@ python3 .github/scripts/check_docs.py
 (cd vectors/answers && sha256sum -c SHA256SUMS)
 pytest -q receivers/python
 (cd receivers/typescript && npm test)
+python3 vectors/check_receiver.py --level may --start "python3 receivers/python/receiver.py --host 127.0.0.1 --port {port} --db :memory:"
 ```
 
 `check_docs.py` checks the relative links and headings in every Markdown file, validates the payload examples in `README.md` and `spec/` against the schema, and compares the version in the places [RELEASING.md](RELEASING.md) lists. An example that is not a 1.x payload gets `<!-- schema: skip -->` on the line before its fence. CI runs the same, and fails on an em or en dash in any file.

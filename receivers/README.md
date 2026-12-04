@@ -7,4 +7,6 @@ Two small receivers that pass every case in [vectors/payloads.json](../vectors/p
 | [python/](python/) | Python 3.11 or newer | SQLite |
 | [typescript/](typescript/) | Node.js 22.18 or newer | Memory, or a JSON file |
 
+To check a receiver of your own over HTTP, also in its CI, see [Check your receiver in CI](../vectors/README.md#check-your-receiver-in-ci).
+
 A receiver in another language is welcome on the same terms, see [CONTRIBUTING.md](../CONTRIBUTING.md#a-receiver-in-another-language).
