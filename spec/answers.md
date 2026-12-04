@@ -91,7 +91,7 @@ The integration answers every accepted POST with `200` and a JSON object, compac
 | `writeback.pending` | Readings for the phone, oldest first, at most 200, only of the requested `types`. Absent when the request had no `types`. |
 | `writeback.more` | `true` when more readings wait. Absent when `pending` is absent. |
 
-A receiver that puts readings in `pending` SHOULD do so only when the request's `timestamp` is within 10 minutes of its own clock, the same window the phone applies to `issued_at`. Heartbeats are never queued, so an older heartbeat is a replay; for an older sync payload, from the outbox or replayed, it answers without `pending`, and the phone asks again on its next sync. Without that check, one captured request gives repeated access to new readings ([security.md](security.md#replay)). The integration does not check this yet in 1.8.0.
+A receiver that puts readings in `pending` SHOULD do so only when the request's `timestamp` is within 10 minutes of its own clock, the same window the phone applies to `issued_at`. Heartbeats are never queued, so an older heartbeat is a replay; for an older sync payload, from the outbox or replayed, it answers without `pending`, and the phone asks again on its next sync. Without that check, one captured request gives repeated access to new readings ([security.md](security.md#replay)). The integration checks this since 1.8.1.
 
 The Stack answers only what a confirmation needs, signed in the header:
 

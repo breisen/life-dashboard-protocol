@@ -10,7 +10,7 @@ Nothing yet.
 
 ## [1.0.0] - 2026-12-04
 
-The first written version. It describes what Life Dashboard for Android 1.36.0 and Life Dashboard for iPhone 1.15.0 send, and what the Home Assistant integration 1.8.0 and the Life Dashboard Stack 1.3.0 do as receivers.
+The first written version. It describes what Life Dashboard for Android 1.36.0 and Life Dashboard for iPhone 1.15.0 send, and what the Home Assistant integration 1.8.1 and the Life Dashboard Stack 1.3.0 do as receivers.
 
 - **Specification**: the signed request and its response statuses ([transport.md](spec/transport.md)), every key, type and unit of the body ([payload.md](spec/payload.md)), repeats, ordering on `sequence`, tombstones, new installs, deletions, sleep sessions, daily totals, buckets and backfill ([behaviour.md](spec/behaviour.md)), the differences between Android and iOS ([platforms.md](spec/platforms.md)), every exercise type ([exercise-types.md](spec/exercise-types.md)), security and privacy ([security.md](spec/security.md)), and the optional pairing link ([pairing.md](spec/pairing.md)) and signed answer ([answers.md](spec/answers.md)).
 - **Conformance**: one numbered list of receiver and sender requirements, and a versioning policy, in [spec/README.md](spec/README.md#conformance). A body without a `protocol` field is 1.x; a later major version carries `protocol`.

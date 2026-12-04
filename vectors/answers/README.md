@@ -8,8 +8,8 @@ Copied unchanged from [life-dashboard-ha/protocol/vectors](https://github.com/ow
 
 | File | `version` | Source commit | SHA-256 |
 |---|---|---|---|
-| `exchanges.json` | 2 | [`bf03fa3`](https://github.com/owen282000/life-dashboard-ha/commit/bf03fa368677aeadf8cfcf27506240a01f59aa7d) (2026-11-29, integration 1.6.0; unchanged through 1.8.0) | `651e33cef9dc6e2fdacbc30da4339de286046dd84b6e7e534029c9dcdab5c5fb` |
-| `answers.json` | 2 | [`bf03fa3`](https://github.com/owen282000/life-dashboard-ha/commit/bf03fa368677aeadf8cfcf27506240a01f59aa7d) (2026-11-29, integration 1.6.0; unchanged through 1.8.0) | `6af5d46c615d8d1c63b6547998743dda392668f0e313fb97fcd132790490f136` |
+| `exchanges.json` | 2 | [`bf03fa3`](https://github.com/owen282000/life-dashboard-ha/commit/bf03fa368677aeadf8cfcf27506240a01f59aa7d) (2026-11-29, integration 1.6.0; unchanged through 1.8.1) | `651e33cef9dc6e2fdacbc30da4339de286046dd84b6e7e534029c9dcdab5c5fb` |
+| `answers.json` | 2 | [`bf03fa3`](https://github.com/owen282000/life-dashboard-ha/commit/bf03fa368677aeadf8cfcf27506240a01f59aa7d) (2026-11-29, integration 1.6.0; unchanged through 1.8.1) | `6af5d46c615d8d1c63b6547998743dda392668f0e313fb97fcd132790490f136` |
 
 A change to the answer protocol starts in the integration's repository and raises `version` in both files there. Copy them here again, unchanged, and update this table and [SHA256SUMS](SHA256SUMS) (`sha256sum exchanges.json answers.json > SHA256SUMS`). CI checks the files against SHA256SUMS on every push, and once a week checks that the integration's copies are still these bytes.
 
