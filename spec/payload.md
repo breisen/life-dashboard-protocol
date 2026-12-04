@@ -272,10 +272,14 @@ Only `date` is always there. A ring without a goal and without progress is left 
 | `body_water_mass` | `kilograms` number | instant | A |
 | `body_temperature` | `celsius` number | instant | A, I |
 | `basal_metabolic_rate` | `kilocalories_per_day` number | instant | A |
+| `body_mass_index` | `kilograms_per_square_meter` number, the body mass index as Apple Health stores it | instant | I |
+| `waist_circumference` | `meters` number | instant | I |
 
 ```json
 "weight": [ { "kilograms": 75.5, "time": "2026-12-01T07:00:00Z" } ],
-"body_fat": [ { "percentage": 18.5, "time": "2026-12-01T07:00:00Z" } ]
+"body_fat": [ { "percentage": 18.5, "time": "2026-12-01T07:00:00Z" } ],
+"body_mass_index": [ { "kilograms_per_square_meter": 23.4, "time": "2026-12-01T07:00:00Z" } ],
+"waist_circumference": [ { "meters": 0.84, "time": "2026-12-01T07:00:00Z" } ]
 ```
 
 ### Vitals

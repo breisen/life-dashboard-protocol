@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "spec": "1.0.1",
+  "spec": "1.1.0",
   "about": "Requests in the shape and bytes the Life Dashboard apps write, built by vectors/generate.py from the apps' documentation and code, not captured from a phone. With their X-Signature, the status a receiver answers, and what it holds afterwards. See vectors/README.md.",
   "signature": "X-Signature = \"sha256=\" + lowercase hex(HMAC-SHA256(key = secret as UTF-8, message = body as UTF-8))",
   "cases": [
@@ -461,6 +461,52 @@
       ],
       "state": {
         "records": {},
+        "days": {}
+      }
+    },
+    {
+      "name": "ios-body-measurements",
+      "level": "should",
+      "about": "Specification 1.1: an iOS sync with body_mass_index and waist_circumference, which the iPhone app sends from 1.16.0, next to a steps record. A 1.1 receiver keeps them as records; a 1.0 receiver still answers 2xx and keeps the steps (R4).",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "requests": [
+        {
+          "body": "{\"app_version\":\"1.16.0\",\"body_mass_index\":[{\"kilograms_per_square_meter\":23.4,\"source\":\"Alex’s scale\",\"time\":\"2026-11-20T06:12:00Z\",\"uuid\":\"3E7A9C1F-6B2D-4F80-A5E3-9D1C7B4F2A68\"}],\"sequence\":44,\"source\":\"healthkit_ios\",\"steps\":[{\"count\":1234,\"end_time\":\"2026-11-20T07:00:00Z\",\"source\":\"Alex’s iPhone\",\"start_time\":\"2026-11-20T06:00:00Z\",\"uuid\":\"5B7A0C2E-8F3D-4B1A-9C6E-2D4F8A1B3C5D\"}],\"timestamp\":\"2026-11-20T07:21:30Z\",\"timezone\":\"Europe\\/Amsterdam\",\"waist_circumference\":[{\"meters\":0.84,\"source\":\"Alex’s iPhone\",\"time\":\"2026-11-20T06:15:00Z\",\"uuid\":\"C8B2F5D1-7E4A-4C39-9B06-2A5E8D1F7C43\"}]}",
+          "signature": "sha256=9b8d5fdac3577e4745ac6b7338c529dd9862da8673407cbac14bb74b4da15ace",
+          "expect": {
+            "status": 200,
+            "signature": "valid"
+          }
+        }
+      ],
+      "state": {
+        "records": {
+          "steps": {
+            "5B7A0C2E-8F3D-4B1A-9C6E-2D4F8A1B3C5D": {
+              "count": 1234,
+              "end_time": "2026-11-20T07:00:00Z",
+              "source": "Alex’s iPhone",
+              "start_time": "2026-11-20T06:00:00Z",
+              "uuid": "5B7A0C2E-8F3D-4B1A-9C6E-2D4F8A1B3C5D"
+            }
+          },
+          "body_mass_index": {
+            "3E7A9C1F-6B2D-4F80-A5E3-9D1C7B4F2A68": {
+              "kilograms_per_square_meter": 23.4,
+              "source": "Alex’s scale",
+              "time": "2026-11-20T06:12:00Z",
+              "uuid": "3E7A9C1F-6B2D-4F80-A5E3-9D1C7B4F2A68"
+            }
+          },
+          "waist_circumference": {
+            "C8B2F5D1-7E4A-4C39-9B06-2A5E8D1F7C43": {
+              "meters": 0.84,
+              "source": "Alex’s iPhone",
+              "time": "2026-11-20T06:15:00Z",
+              "uuid": "C8B2F5D1-7E4A-4C39-9B06-2A5E8D1F7C43"
+            }
+          }
+        },
         "days": {}
       }
     },

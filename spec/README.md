@@ -1,6 +1,6 @@
-# Life Dashboard Protocol 1.0.1
+# Life Dashboard Protocol 1.1.0
 
-Version 1.0.1, 2026-12-04. Changes follow [Versioning](#versioning).
+Version 1.1.0, 2026-12-05. Changes follow [Versioning](#versioning).
 
 The Life Dashboard Protocol is how a phone sends its health data and screen time to a server of the user's choice. An app on the phone reads Health Connect (Android) or Apple Health (iOS), and on Android the phone's screen time, and posts what changed as JSON to an address the user entered. The request is signed with HMAC-SHA256 when the user set a secret. There is no service in between: the phone talks to the receiver directly.
 
@@ -154,6 +154,8 @@ Version 1.0 describes what the apps send from these versions on, until a later v
 |---|---|---|
 | [Life Dashboard for Android](https://github.com/owen282000/life-dashboard-companion-app) | 1.36.0 | `health_connect`, `screen_time` |
 | [Life Dashboard for iPhone](https://github.com/owen282000/life-dashboard-companion-app-ios) | 1.15.0 | `healthkit_ios` |
+
+Version 1.1 adds `body_mass_index` and `waist_circumference`, which the iPhone app sends from 1.16.0.
 
 The Life Dashboard receivers at that point are [Life Dashboard for Home Assistant](https://github.com/owen282000/life-dashboard-ha) 1.8.1 and the [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) 1.3.0. Both check the signature and respond with the statuses of [transport.md](transport.md#responses).
 

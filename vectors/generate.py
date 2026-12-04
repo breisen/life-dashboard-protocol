@@ -31,7 +31,7 @@ from pathlib import Path
 
 OUT = Path(__file__).with_name("payloads.json")
 VECTORS_VERSION = 2
-SPEC_VERSION = "1.0.1"
+SPEC_VERSION = "1.1.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
 SECRET = "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM"
@@ -434,6 +434,11 @@ IOS_WRIST = {"celsius": 35.62, "end_time": "2026-11-20T05:58:00Z", "source": WAT
              "start_time": "2026-11-19T22:14:00Z", "uuid": "B1E9D3F6-5C2A-4E7B-9D08-4A6F1C3E8B25"}
 IOS_BREATHING = {"count": 6.24, "end_time": "2026-11-20T05:58:00Z", "source": WATCH,
                  "start_time": "2026-11-19T22:14:00Z", "uuid": "5B0C6E0E-3D1B-4D53-9C55-0F4D2B7C9A11"}
+SCALE = "Alex’s scale"
+IOS_BMI = {"kilograms_per_square_meter": 23.4, "source": SCALE, "time": "2026-11-20T06:12:00Z",
+           "uuid": "3E7A9C1F-6B2D-4F80-A5E3-9D1C7B4F2A68"}
+IOS_WAIST = {"meters": 0.84, "source": IPHONE, "time": "2026-11-20T06:15:00Z",
+             "uuid": "C8B2F5D1-7E4A-4C39-9B06-2A5E8D1F7C43"}
 
 
 def ios_stage(stage: str, start: str, end: str, uuid: str, source: str = WATCH) -> dict:
@@ -487,6 +492,11 @@ IOS_SYNC_42 = ios_json({
     "steps": [IOS_STEPS], "heart_rate": [IOS_HEART_RATE], "sleep": [IOS_SLEEP], "exercise": [IOS_EXERCISE],
     "time_in_daylight": [IOS_DAYLIGHT], "walking_steadiness": [IOS_STEADINESS],
     "sleeping_wrist_temperature": [IOS_WRIST], "breathing_disturbances": [IOS_BREATHING],
+})
+IOS_SYNC_BODY = ios_json({
+    "timestamp": "2026-11-20T07:21:30Z", "timezone": ZONE, "app_version": "1.16.0",
+    "source": "healthkit_ios", "sequence": 44,
+    "steps": [IOS_STEPS], "body_mass_index": [IOS_BMI], "waist_circumference": [IOS_WAIST],
 })
 IOS_SYNC_43 = ios_json({
     "timestamp": "2026-11-20T07:35:40Z", "timezone": ZONE, "app_version": IOS_VERSION,
@@ -659,6 +669,17 @@ CASES = [
         "secret": SECRET,
         "requests": [ok(ANDROID_PING)],
         "state": state(),
+    },
+    {
+        "name": "ios-body-measurements",
+        "level": "should",
+        "about": "Specification 1.1: an iOS sync with body_mass_index and waist_circumference, which the iPhone "
+                 "app sends from 1.16.0, next to a steps record. A 1.1 receiver keeps them as records; a 1.0 "
+                 "receiver still answers 2xx and keeps the steps (R4).",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_BODY)],
+        "state": state(each("steps", [IOS_STEPS]) + each("body_mass_index", [IOS_BMI])
+                       + each("waist_circumference", [IOS_WAIST]), []),
     },
     {
         "name": "ios-test-ping",

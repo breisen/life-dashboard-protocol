@@ -6,6 +6,18 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [1.1.0] - 2026-12-05
+
+Describes the iPhone app from 1.16.0; Android 1.36.0 and the receivers are unchanged.
+
+### Added
+
+- **Record types** `body_mass_index` (`kilograms_per_square_meter`) and `waist_circumference` (`meters`), iOS only, instant, from Apple Health's body mass index and waist circumference ([payload.md](spec/payload.md#body), [platforms.md](spec/platforms.md)). A 1.0 receiver ignores them (R4).
+- **Schema**: both types.
+- **Vectors**: `ios-body-measurements` (SHOULD), an iOS sync with both next to a steps record.
+
 ### Clarified
 
 - The specification leads the apps: a field is released here before an app sends it, and both apps check that in CI against the schema of a release ([spec/README.md](spec/README.md#versioning), [CONTRIBUTING.md](CONTRIBUTING.md#how-the-specification-changes)). Until now the text said the specification followed the apps.
@@ -26,6 +38,7 @@ The first written version. It describes what Life Dashboard for Android 1.36.0 a
 - **Vectors**: payload vectors built from the apps' documentation and code and checked against the schema, and the answer vectors copied from the Home Assistant integration.
 - **Reference receivers** in Python and TypeScript, tested against the vectors.
 
-[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.0.1...HEAD
+[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.1.0...HEAD
+[1.1.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.1.0
 [1.0.1]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.1
 [1.0.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.0

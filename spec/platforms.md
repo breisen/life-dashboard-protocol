@@ -19,7 +19,7 @@ Two apps send this protocol: the Android app reads Health Connect and the phone'
 |---|---|---|
 | `source` | `health_connect`, `screen_time` | `healthkit_ios` |
 | Reads from | Health Connect, usage statistics | Apple Health (HealthKit) |
-| Record keys | 41 | 39 (38 on iOS 17) |
+| Record keys | 41 | 41 (40 on iOS 17) |
 | Screen Time payload | Yes | No |
 | `daily_totals` | Yes | Yes |
 | `deleted_records`, `deletions_unavailable` | Yes | Yes |
@@ -51,7 +51,7 @@ Android only, 11 keys:
 | `skin_temperature` | Apple Health stores the wrist temperature itself, sent as `sleeping_wrist_temperature`, not a change against a baseline |
 | `basal_metabolic_rate` | Apple Health stores resting energy per interval, which is part of `total_calories` |
 
-iOS only, 9 keys, because Health Connect has no record that means the same: `activity_rings`, `time_in_daylight`, `walking_speed`, `walking_step_length`, `walking_asymmetry`, `walking_double_support`, `walking_steadiness`, `sleeping_wrist_temperature`, `breathing_disturbances`. The last one exists from iOS 18.
+iOS only, 11 keys, because Health Connect has no record that means the same: `activity_rings`, `time_in_daylight`, `walking_speed`, `walking_step_length`, `walking_asymmetry`, `walking_double_support`, `walking_steadiness`, `sleeping_wrist_temperature`, `breathing_disturbances`, `body_mass_index`, `waist_circumference`. `breathing_disturbances` exists from iOS 18; `body_mass_index` and `waist_circumference` come with the iPhone app 1.16.0 (version 1.1 of this specification).
 
 In `daily_totals`, `elevation_gained_meters` and `wheelchair_pushes` come from Android only and `time_in_daylight_minutes` from iOS only.
 
