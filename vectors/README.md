@@ -140,7 +140,7 @@ The cases use three secrets: most use one, `hex-secret-used-as-text` and `hex-se
 
 ### In GitHub Actions
 
-A workflow in your repository, with your receiver's start command in place of `./my-receiver`. `PROTOCOL` pins the version of the protocol you follow; the vectors at that tag do not change. `check_receiver.py` is not in the `1.0.0` tag, so `CHECKER` takes it from `main` until a release has it.
+A workflow in your repository, with your receiver's start command in place of `./my-receiver`. `PROTOCOL` pins the version of the protocol you follow: the checker and the vectors at that tag do not change. The checker is in every release from 1.0.1.
 
 ```yaml
 name: Life Dashboard Protocol
@@ -151,8 +151,7 @@ jobs:
   protocol:
     runs-on: ubuntu-latest
     env:
-      PROTOCOL: "1.0.0"
-      CHECKER: main
+      PROTOCOL: "1.0.1"
       # The secret most cases are signed with: a test value from payloads.json.
       LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
     steps:
@@ -160,7 +159,7 @@ jobs:
       - name: Fetch the checker and the vectors
         run: |
           raw=https://raw.githubusercontent.com/owen282000/life-dashboard-protocol
-          curl -fsSL -o check_receiver.py "$raw/$CHECKER/vectors/check_receiver.py"
+          curl -fsSL -o check_receiver.py "$raw/$PROTOCOL/vectors/check_receiver.py"
           curl -fsSL -o payloads.json "$raw/$PROTOCOL/vectors/payloads.json"
       - name: Start the receiver
         run: ./my-receiver --port 8765 &
@@ -176,7 +175,7 @@ The other half: the sample payloads in your tests should be ones the apps can se
 
 ```sh
 pip install jsonschema==4.26.0 rfc3339-validator==0.1.4
-curl -fsSLO "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/1.0.0/schema/payload.schema.json"
+curl -fsSLO "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/1.0.1/schema/payload.schema.json"
 python3 -c 'import json, sys, jsonschema as j; v = j.Draft7Validator(json.load(open("payload.schema.json")), format_checker=j.Draft7Validator.FORMAT_CHECKER); [v.validate(json.load(open(p))) for p in sys.argv[1:]]' tests/payloads/*.json
 ```
 

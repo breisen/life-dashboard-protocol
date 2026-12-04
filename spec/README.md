@@ -1,6 +1,6 @@
-# Life Dashboard Protocol 1.0.0
+# Life Dashboard Protocol 1.0.1
 
-Version 1.0.0, 2026-12-04. Changes follow [Versioning](#versioning).
+Version 1.0.1, 2026-12-04. Changes follow [Versioning](#versioning).
 
 The Life Dashboard Protocol is how a phone sends its health data and screen time to a server of the user's choice. An app on the phone reads Health Connect (Android) or Apple Health (iOS), and on Android the phone's screen time, and posts what changed as JSON to an address the user entered. The request is signed with HMAC-SHA256 when the user set a secret. There is no service in between: the phone talks to the receiver directly.
 

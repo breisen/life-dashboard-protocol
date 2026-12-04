@@ -31,7 +31,7 @@ from pathlib import Path
 
 OUT = Path(__file__).with_name("payloads.json")
 VECTORS_VERSION = 2
-SPEC_VERSION = "1.0.0"
+SPEC_VERSION = "1.0.1"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
 SECRET = "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM"

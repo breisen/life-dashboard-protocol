@@ -6,7 +6,11 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 ## [Unreleased]
 
-Tooling only: the specification, the schema and the vectors are unchanged.
+Nothing yet.
+
+## [1.0.1] - 2026-12-04
+
+Tooling only. The specification, the schema and the vectors are unchanged apart from the version they name; a receiver or app that follows 1.0.0 follows 1.0.1.
 
 - **Vectors**: [check_receiver.py](vectors/check_receiver.py) posts the payload vectors to a running receiver and checks the status of every request and that no response looks like a signed answer (R12). It cannot see what a receiver stores. [Check your receiver in CI](vectors/README.md#check-your-receiver-in-ci) has an example workflow for GitHub Actions and the schema check for your own sample payloads. CI runs it against both reference receivers.
 
@@ -20,5 +24,6 @@ The first written version. It describes what Life Dashboard for Android 1.36.0 a
 - **Vectors**: payload vectors built from the apps' documentation and code and checked against the schema, and the answer vectors copied from the Home Assistant integration.
 - **Reference receivers** in Python and TypeScript, tested against the vectors.
 
-[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.0.0...HEAD
+[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.0.1...HEAD
+[1.0.1]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.1
 [1.0.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.0
