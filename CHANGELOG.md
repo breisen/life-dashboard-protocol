@@ -6,7 +6,9 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 ## [Unreleased]
 
-Nothing yet.
+### Clarified
+
+- The iPhone app rounds `body_mass_index.kilograms_per_square_meter` to 1 decimal ([platforms.md](spec/platforms.md)).
 
 ## [1.1.0] - 2026-12-05
 

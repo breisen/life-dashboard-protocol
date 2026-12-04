@@ -74,7 +74,7 @@ In `daily_totals`, `elevation_gained_meters` and `wheelchair_pushes` come from A
 | `cervical_mucus.sensation` | As logged | Always `unknown` |
 | `menstruation_period` | A Health Connect record | Derived from flow days, see below |
 
-iOS rounds each number to a fixed number of decimals: 3 for `meters`, `liters` and `meters_per_second`; 2 for `kilograms`, `calories`, `kcal`, `celsius`, `mmol_per_liter`, the nutrient amounts, `move_kcal`, `move_goal_kcal`, the `count` of `breathing_disturbances` and the distance and calories in `daily_totals`; 1 for `percentage`, `systolic`, `diastolic`, `rate`, `heart_rate_variability_millis`, `vo2_ml_per_min_per_kg`, `minutes` and `time_in_daylight_minutes`. Android does not round, except `exercise.kcal` (2 decimals) and `exercise.meters` (3).
+iOS rounds each number to a fixed number of decimals: 3 for `meters`, `liters` and `meters_per_second`; 2 for `kilograms`, `calories`, `kcal`, `celsius`, `mmol_per_liter`, the nutrient amounts, `move_kcal`, `move_goal_kcal`, the `count` of `breathing_disturbances` and the distance and calories in `daily_totals`; 1 for `percentage`, `systolic`, `diastolic`, `rate`, `heart_rate_variability_millis`, `vo2_ml_per_min_per_kg`, `kilograms_per_square_meter`, `minutes` and `time_in_daylight_minutes`. Android does not round, except `exercise.kcal` (2 decimals) and `exercise.meters` (3).
 
 ## Records iOS builds itself
 
