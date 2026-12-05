@@ -45,6 +45,8 @@ A request that wants an answer carries a `writeback` object:
 | Health Connect payload to the Receive address, Android with Receive on | `protocol`, `types`, `history`, `answer`, `ack` and `failed`. The two arrays are empty when there is nothing to report |
 | Heartbeat, Android with Receive on and nothing to sync | the same block, with only `timestamp`, `app_version` and `source` beside it |
 
+A `writeback` block does not decide what a request is. A heartbeat is a health payload with the block and nothing to store ([payload.md](payload.md#test-ping-and-heartbeat)); a payload with the block and `deleted_records` is a deletion payload, and a receiver applies its deletions before it answers.
+
 `"answer": "body"` asks for [the signed body](#the-signed-body). Android sends the full block only to one address per Health section, the Receive address: one that contains `/api/webhook/` or is a Home Assistant Cloud webhook on `hooks.nabu.casa`. The app asks for readings only when the user switched Receive on and that address has a signing secret: without a secret an answer could not be checked, so there is no `writeback` block. Every other address gets the payload without the block, and Screen Time and backfill payloads never carry it.
 
 ```json
@@ -159,7 +161,7 @@ A reading:
 |---|---|---|
 | `id` | yes | `{entity_id}@{measured_at_ms}`. It becomes the Health Connect `clientRecordId`. |
 | `version` | yes | Integer from 1, the `clientRecordVersion`. A correction is the same `id` with a higher `version`. |
-| `type` | yes | `weight` (`kilograms`), `height` (`meters`), `body_fat` (`percentage`), `lean_body_mass`, `bone_mass`, `body_water_mass` (`kilograms`), or `blood_pressure` (`systolic`, `diastolic`, optional `body_position` and `measurement_location`). |
+| `type` | yes | `weight` (`kilograms`), `height` (`meters`), `body_fat` (`percentage`), `lean_body_mass`, `bone_mass`, `body_water_mass` (`kilograms`), or `blood_pressure` (`systolic`, `diastolic`, optional `body_position` and `measurement_location`, with the values of [payload.md](payload.md#context-of-a-reading)). |
 | `time` | yes | The measurement time in UTC with `Z`, never the sync time. |
 | `zone_offset` | no | Such as `+01:00`; absent means the phone's zone. |
 | `recording_method` | no | `auto` (the default; `automatic` means the same), `active` or `manual`. |

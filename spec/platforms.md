@@ -1,6 +1,6 @@
 # Platforms
 
-Two apps send this protocol: the Android app reads Health Connect and the phone's usage statistics, the iOS app reads Apple Health. They send the same envelope, the same keys and the same signature, so one receiver takes both. This page lists where they differ.
+Two apps send this protocol today: the Android app reads Health Connect and the phone's usage statistics, the iOS app reads Apple Health. They send the same envelope, the same keys and the same signature, so one receiver takes both. This page lists where they differ. A sender that is not one of the two has a `source` of its own and is neither column here: what it sends is in [payload.md](payload.md#the-source-field).
 
 ## Contents
 
@@ -62,7 +62,9 @@ In `daily_totals`, `elevation_gained_meters` and `wheelchair_pushes` come from A
 | `exercise.type` | Health Connect's constant as digits: `"56"`. The name is in `name`: `"running"` | A name: `"running"`, `"hiit"`, `"other"`. The names come from HealthKit and do not always match Android's `name`; [exercise-types.md](exercise-types.md) lists both and which ones mean the same activity |
 | `exercise` | Also `name`, `title`, `segments`, `laps` | None of those four |
 | `exercise.kcal`, `exercise.meters` | What the app that wrote the session recorded between its start and end. A total of 0 is left out, and so is a figure the app ran out of time to ask for in that sync | HealthKit's own figures for the workout. A total of 0 is left out |
-| `heart_rate_variability_millis` | RMSSD | SDNN. Not the same number |
+| `heart_rate_variability_millis` | RMSSD | SDNN. Not the same number, so not one series (R28). Neither app sends `method` yet; a receiver reads the method from `source`, see [payload.md](payload.md#heart-rate-variability) |
+| `blood_glucose.relation_to_meal`, `blood_glucose.meal_type` | Not sent yet. Health Connect holds both | Not sent yet. Apple Health holds only before and after a meal, and no meal type |
+| `blood_pressure.body_position`, `blood_pressure.measurement_location` | Not sent yet. Health Connect holds both | Not sent yet. Apple Health holds neither |
 | `sleep.stages[].stage` | `unknown`, `awake`, `sleeping`, `out_of_bed`, `light`, `deep`, `rem`, `awake_in_bed` | `unknown`, `awake`, `sleeping`, `light`, `deep`, `rem`, `in_bed` |
 | `sleep.stages[]` | No `uuid` or `source` | Each stage has the `uuid` and `source` of its sample |
 | `sleep` | One Health Connect session. `stages` can be `[]` | Built from stage samples, see below |
@@ -135,6 +137,7 @@ Version 1.0 describes Android 1.36.0 and iOS 1.15.0 and later. Phones that were 
 | `exercise.kcal`, `exercise.meters` | Android 1.36.0, iOS 1.15.0 |
 | `slots`, `slot_minutes` | Android 1.35.0 |
 | `writeback` on a test ping | Android 1.32.0, iOS 1.13.0 |
+| `method` on `heart_rate_variability`, `relation_to_meal` and `meal_type` on `blood_glucose`, `body_position` and `measurement_location` on `blood_pressure` | Every app version so far: version 1.2 of this specification describes them before an app sends them |
 | `app_version` on a test ping | Android 1.22.0. The schema requires `app_version`, so such a ping does not validate; a receiver stores nothing from a ping either way |
 
 Android 1.18.0 through 1.21.0 could name a `uuid` in `deleted_records` and send it as a record in the same payload. Applying deletions before records, as [behaviour.md](behaviour.md#deletions) says, handles that.

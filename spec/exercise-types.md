@@ -7,12 +7,13 @@ Every value of `type` and `name` that the apps send in an [`exercise`](payload.m
 - [Android](#android)
 - [iOS](#ios)
 - [One activity across platforms](#one-activity-across-platforms)
+- [Stairs](#stairs)
 
 ## Android
 
 `type` is Health Connect's exercise type constant (`ExerciseSessionRecord.EXERCISE_TYPE_*`) as a string of digits. `name` is Health Connect's name for that constant in lower case. A constant the app does not know, from a newer Health Connect, goes out with its `type` and without `name`.
 
-The last column names the iOS `type` values that mean the same activity, as the [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha) maps them. A `-` means iOS has no value for exactly that activity.
+The last column names the iOS `type` values that mean the same activity, as the [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha) maps them, with one correction for the two stair types, see [Stairs](#stairs). A `-` means iOS has no value for exactly that activity.
 
 | `type` | `name` | iOS `type` for the same activity |
 |---|---|---|
@@ -62,8 +63,8 @@ The last column names the iOS `type` values that mean the same activity, as the 
 | `"64"` | `soccer` | `soccer` |
 | `"65"` | `softball` | `softball` |
 | `"66"` | `squash` | `squash` |
-| `"68"` | `stair_climbing` | `stair_climbing` |
-| `"69"` | `stair_climbing_machine` | `stairs` |
+| `"68"` | `stair_climbing` | `stairs` |
+| `"69"` | `stair_climbing_machine` | `stair_climbing` |
 | `"70"` | `strength_training` | `functional_strength_training`, `traditional_strength_training` |
 | `"71"` | `stretching` | `flexibility` |
 | `"72"` | `surfing` | `surfing_sports` |
@@ -100,3 +101,17 @@ For one activity name across platforms, use `name` on Android and `type` on iOS,
 - `swimming` on iOS does not say pool or open water. It is `"74"` (`swimming_pool`) or `"73"` (`swimming_open_water`) on Android; the integration keeps it as a key of its own.
 - Several iOS values map to one Android value: `downhill_skiing` and `cross_country_skiing` are both `skiing`, the four kinds of dance are all `dancing`, both wheelchair paces are `wheelchair`.
 - The Android value `high_intensity_interval_training` is `hiit` on iOS. Android's `name` for constants 28 and 29 is `football_american` and `football_australian`; iOS sends `american_football` and `australian_football`.
+- `stair_climbing` is not the same activity on the two platforms, see below.
+
+## Stairs
+
+The name `stair_climbing` comes from both platforms and means the opposite thing on each:
+
+| Activity | Android `type`, `name` | iOS `type` |
+|---|---|---|
+| Real stairs: in a stairwell, a stadium | `"68"`, `stair_climbing` | `stairs` |
+| A stair climbing machine | `"69"`, `stair_climbing_machine` | `stair_climbing` |
+
+Apple documents [`HKWorkoutActivityType.stairClimbing`](https://developer.apple.com/documentation/healthkit/hkworkoutactivitytype/stairclimbing), which the iOS app sends as `stair_climbing`, as "workouts using a stair climbing machine", and [`stairs`](https://developer.apple.com/documentation/healthkit/hkworkoutactivitytype/stairs) as "running, walking, or other drills using stairs (for example, in a stadium or inside a multilevel building)". Health Connect has [`EXERCISE_TYPE_STAIR_CLIMBING`](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSessionRecord) (68) next to `EXERCISE_TYPE_STAIR_CLIMBING_MACHINE` (69), so its plain `stair_climbing` is the one without a machine.
+
+Both apps send the platform's own name unchanged, and that does not change. A receiver that maps by name alone puts an iPhone's machine workouts with an Android phone's stairwell workouts: map iOS `stair_climbing` to Android `stair_climbing_machine`, and iOS `stairs` to Android `stair_climbing`. Versions 1.0 and 1.1 of this page had the two the other way round, and so does the Home Assistant integration up to 1.9.0.

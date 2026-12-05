@@ -18,18 +18,19 @@ What the sender does over time, and what a receiver does with it: the same recor
 
 ## Receiver algorithm
 
-A receiver that stores records and days does this for every request. Steps 1 to 4 carry the MUSTs of [Conformance](README.md#conformance); steps 5 and 6 are the SHOULDs R14 and R17 to R19, which the [vectors](../vectors/) expect as well.
+A receiver that stores records and days does this for every request. Steps 1 to 4 carry MUSTs of [Conformance](README.md#conformance); steps 5 and 6 are the SHOULDs R14, R17 to R19 and R34, with the MUSTs R25 and R31 that go with them, which the [vectors](../vectors/) expect as well.
 
 1. Read the body with a size limit and a timeout. Verify `X-Signature` over the raw bytes (R1 to R3).
-2. Parse the body. When `protocol` is present and its major is not `1`, respond with `400` and stop (R11, R16).
-3. When `"test": true`, or the body is a heartbeat, store nothing and respond with `2xx` (R6).
+2. Parse the body as strict JSON in UTF-8, and respond with `400` to a body that is not (R29, [transport.md](transport.md#parsing-the-body)). Read `"protocol": null` as no `protocol` (R30). When `protocol` is present and its major is not `1`, respond with `400` and stop (R11, R16).
+3. When `"test": true`, or the body is a heartbeat, store nothing and respond with `2xx` (R6). A heartbeat has a `writeback` block and nothing to store; a payload with a `writeback` block and deletions goes on to step 4.
 4. Apply `deleted_records` first, then the records, upserting on `uuid` per record type (R7, R8). Ignore what you do not know (R4).
 5. Let `sequence` decide every conflict, with these rules:
    - Keep with every stored record, day and Screen Time day the `sequence` of the payload it came from.
-   - Keep every deletion as a tombstone: record type, `uuid` and `sequence`.
-   - A record or a day replaces the stored one unless the stored one came from a payload with a higher `sequence`. A payload without `sequence` always applies.
-   - A record whose `uuid` has a tombstone with a higher `sequence` stays deleted. A deletion does not remove a stored copy that came from a payload with a higher `sequence`.
-   - A payload whose `sequence` was already applied is skipped as a whole.
+   - Keep every deletion as a tombstone: record type, `uuid`, `sequence`, and the `timestamp` of the payload that deleted the record (R18, R25).
+   - A record or a day replaces the stored one unless the stored one came from a payload with a higher `sequence`. A payload without `sequence` applies (R31).
+   - A record whose `uuid` has a tombstone with a higher `sequence` stays deleted. Where the two cannot be compared by `sequence`, it stays deleted when the payload's `timestamp` is earlier than the tombstone's (R25). A deletion does not remove a stored copy that came from a payload with a higher `sequence`.
+   - A payload whose `sequence` was already applied is skipped as a whole. A payload with a lower `sequence` than one already applied is not (R31).
+   - When a newer copy of an `exercise` leaves out `kcal` or `meters`, or a Screen Time day comes again without `slots`, keep the stored ones (R34).
    - Recognise a new install, see [A new install](#a-new-install).
 6. Respond with `2xx` within a few seconds (R14).
 
@@ -37,11 +38,11 @@ Sleep sessions, menstruation periods, `daily_totals` and buckets have rules of t
 
 ## One sender per address
 
-The payload does not say which phone sent it. `sequence` counts per install of the app, and nothing in a health payload names that install. Keep everything on this page per sender: the applied `sequence` numbers, the days, the tombstones, the stored windows.
+The payload does not say which phone sent it. `sequence` counts per install of the app, and nothing in a health payload names that install. Keep everything on this page per sender: the applied `sequence` numbers, the days, the tombstones, the stored windows. A receiver that uses `sequence` MUST compare it only between payloads of one sender (R32): the number 40 of one phone says nothing about the number 900 of another, and a receiver that mixes them skips one phone's payloads as old.
 
 A receiver that serves several phones SHOULD give each its own address, so it knows which sender a request is from before it checks the signature. With one address and a secret per phone, it has to try every secret to find the sender. Give every person their own secret: a separate address alone does not separate people, because the signature does not cover the URL (see [security.md](security.md#one-secret-per-person)).
 
-`source` separates the two kinds of payload one Android phone sends, `health_connect` and `screen_time`. An Android phone and an iPhone send the same record types, so one receiver can take both.
+`source` separates the two kinds of payload one Android phone sends, `health_connect` and `screen_time`, which share one counter. An Android phone, an iPhone and [another sender](payload.md#the-source-field) send the same record types, so one receiver can take all of them, each as a sender of its own. Keep `source` with what you store (R36): it is the only thing in a payload that says what kind of sender built it.
 
 ## Records and uuid
 
@@ -59,7 +60,19 @@ On iOS an edit never arrives under the same `uuid`: Apple Health deletes the old
 
 A `uuid` identifies one record of one source. Two apps that both recorded the same walk write two records with two `uuid`s, and both are sent. `uuid` does not collapse those. For steps, distance, calories and floors, use `daily_totals` for the day. `daily_totals` has no sleep, hydration, nutrition or exercise: for those, pick one `source` per night or day, or merge overlapping records yourself, as [Sleep](#sleep) describes for nights.
 
-A field that is missing from a newer copy means unknown, not removed. On Android an `exercise` can go out without `kcal` and `meters` when the app ran out of time to ask for them in that sync, and a later copy of the same `uuid` can lack a figure an earlier one had. Keep the stored figure in that case.
+A newer copy is the whole record: a field it leaves out is gone, such as an exercise `title` the user removed. Two fields are the exception. `kcal` and `meters` of an `exercise` mean unknown when they are missing, not removed: on Android an `exercise` can go out without them when the app ran out of time to ask for them in that sync, and a later copy of the same `uuid` can lack a figure an earlier one had. A receiver SHOULD keep the stored figure in that case (R34): when the newer copy replaces the stored one, it takes over the stored `kcal` or `meters` it does not carry itself.
+
+```json
+{ "type": "56", "name": "running", "start_time": "2026-12-01T07:00:00Z", "end_time": "2026-12-01T08:00:00Z", "duration_seconds": 3600, "kcal": 612.4, "meters": 10240.0, "uuid": "b7a0c1de-4a55-4f0e-8a3b-1b2f6f0c9a77" }
+```
+
+followed in a later payload by the same `uuid` with a `title` and without the two figures
+
+```json
+{ "type": "56", "name": "running", "title": "Morning run", "start_time": "2026-12-01T07:00:00Z", "end_time": "2026-12-01T08:00:00Z", "duration_seconds": 3600, "uuid": "b7a0c1de-4a55-4f0e-8a3b-1b2f6f0c9a77" }
+```
+
+is held as the second record with `"kcal": 612.4` and `"meters": 10240.0` added to it.
 
 A record without `uuid` comes from an app version before Android 1.6.0 or iOS 1.1.0. It is never sent again in another shape; key it on its type, its time fields and its value, or skip it.
 
@@ -72,25 +85,41 @@ Every sync, deletion, backfill and Screen Time payload carries `sequence`: a cou
 Payloads normally arrive in order. They can arrive out of order when one waited in [the outbox](#the-outbox), when one was refused with `400`, `413` or `422` and offered again later, and behind any proxy that retries. They can arrive twice when the phone did not see the response.
 
 - **The same payload again has the same `sequence` and the same bytes.** Skip it. Records would survive a repeat, but a [bucket](#buckets) without `complete` that is combined twice counts its samples twice (R10).
-- **A lower `sequence` than one already applied is a late payload, not a stale one.** It holds records that no later payload repeats. Apply its records. Do not skip it as a whole.
+- **A lower `sequence` than one already applied is a late payload, not a stale one.** It holds records that no later payload repeats. Apply its records. A receiver MUST NOT drop it as a whole (R31).
 - **`sequence` settles conflicts (R17).** A record or a day replaces the stored one unless the stored one came from a payload with a higher `sequence`. This one rule covers records, `daily_totals`, `activity_rings` and Screen Time days.
-- **A missing `sequence` means unknown, not 0.** Test pings and heartbeats have none, and neither do payloads of app versions before Android 1.18.0 (Screen Time: 1.21.0) and iOS 1.6.0. A payload without `sequence` always applies.
+- **A missing `sequence` means unknown, not 0 (R31).** Test pings and heartbeats have none, and neither do payloads of app versions before Android 1.18.0 (Screen Time: 1.21.0) and iOS 1.6.0. A payload without `sequence` applies: its records and days replace what is stored. The one thing it does not overrule is a tombstone with a later `timestamp` than its own, see [Tombstones](#tombstones).
 
 On Android, `health_connect` and `screen_time` payloads share one counter, so within one `source` the numbers go up but skip. Gaps are normal on both platforms.
 
 ### Tombstones
 
-A record from a payload with a lower `sequence` than the payload that named it in `deleted_records` stays deleted. For that, a receiver SHOULD keep each deletion as a tombstone (R18): the record type, the `uuid` and the `sequence` of the payload that deleted it. A tombstone for an Android per-sample record also matches every `<record id>#<ms>` sample of it that arrives late, and a tombstone for an iOS sleep stage keeps that stage out of a session that arrives late with it.
-
-Keep tombstones for as long as a late payload can arrive. Android keeps a failed payload until it is delivered, so on Android there is no limit: keep a tombstone at least as long as you keep the records it covers. iOS drops a queued payload after about a week once the receiver keeps failing it.
+A record from a payload with a lower `sequence` than the payload that named it in `deleted_records` stays deleted. For that, a receiver SHOULD keep each deletion as a tombstone (R18): the record type, the `uuid`, and the `sequence` and the `timestamp` of the payload that deleted it (R25). A tombstone for an Android per-sample record also matches every `<record id>#<ms>` sample of it that arrives late, and a tombstone for an iOS sleep stage keeps that stage out of a session that arrives late with it.
 
 A deletion that arrives late does not undo a newer copy: when the stored record came from a payload with a higher `sequence` than the deletion, keep the record.
+
+**How long.** A receiver MUST keep a tombstone at least as long as it keeps records of that type (R25). Android keeps a failed payload until it is delivered, so a late payload can arrive after any length of time, and a captured request can be sent again at any time on either platform ([security.md](security.md#replay)).
+
+**When `sequence` cannot decide, `timestamp` does (R25).** `sequence` orders the payloads of one install. After [a new install](#a-new-install) the receiver forgets the stored numbers, and a tombstone can no longer be compared by `sequence` with what arrives. Without another rule, a payload of the old install that is sent again, from a captured request, would bring a deleted record back. So:
+
+- When the tombstone and the arriving payload both have a `sequence` of the same install, `sequence` decides, as above.
+- In every other case, because the tombstone's `sequence` was forgotten at a new install, or because the tombstone or the payload never had one, a record with that `uuid` stays deleted when it arrives in a payload whose `timestamp` is earlier than the `timestamp` kept with the tombstone. A payload with the same or a later `timestamp` stores it again. The same `timestamp` counts as not earlier, so that a record in the payload that carried the deletion is stored, as [Deletions](#deletions) asks.
+
+A new install builds its payloads after everything the old install built, so its records pass, also one that is written again under a deleted `uuid`. A payload from before the deletion does not, however it arrives. Compare the instants, not the strings: Android writes a fraction of a second and iOS does not.
+
+A receiver MAY apply the `timestamp` test next to `sequence` in the first case as well, and keep a record deleted when either says the payload is older, as the [reference receivers](../receivers/) do. Within one install the two orders agree, unless the phone's clock was set back between two payloads.
+
+```json
+{ "timestamp": "2026-12-01T09:00:00Z", "source": "health_connect", "app_version": "1.36.0", "sequence": 80,
+  "deleted_records": [ { "type": "nutrition", "uuid": "abde87cd-1097-47ca-a262-0fdfe0a0b795" } ] }
+```
+
+leaves the tombstone `nutrition`, `abde87cd-1097-47ca-a262-0fdfe0a0b795`, sequence `80`, timestamp `2026-12-01T09:00:00Z`. The app is installed again and its first payload has `"sequence": 1` and `"timestamp": "2026-12-03T08:00:00Z"`: the receiver forgets the `80`. A copy of the old payload with `"sequence": 50` and `"timestamp": "2026-11-30T20:00:00Z"`, which carried that meal, then arrives again. Its `timestamp` is earlier than the tombstone's, so the meal stays deleted.
 
 ### A new install
 
 The counter belongs to an install. After the app's data is cleared, after a reinstall, or when another phone takes over the address, the numbers start again from a low value. A restored Android backup can also bring back an older counter. Every payload of the new install would then lose every conflict against the old one: today's `daily_totals` would freeze, edits would be ignored, and old tombstones would block records for good. So `sequence` only orders payloads within one install.
 
-A receiver SHOULD recognise a new install (R19): a payload whose `sequence` is lower than the highest one applied, and whose `timestamp` is later than the `timestamp` of that payload, comes from a new install. A late payload of the same install keeps the `timestamp` it was built with, which is earlier, so it never matches. On a new install, forget the stored `sequence` numbers of this sender (or compare on the pair of an install count and `sequence`) and apply the payload.
+A receiver SHOULD recognise a new install (R19): a payload whose `sequence` is lower than the highest one applied, and whose `timestamp` is later than the `timestamp` of that payload, comes from a new install. A late payload of the same install keeps the `timestamp` it was built with, which is earlier, so it never matches. On a new install, forget the stored `sequence` numbers of this sender (or compare on the pair of an install count and `sequence`) and apply the payload. Keep the tombstones themselves, with their `timestamp`: from then on the `timestamp` decides for them (R25).
 
 ## The outbox
 
@@ -136,7 +165,7 @@ How the Home Assistant integration gets the time asleep of a night, in plain wor
 
 **iOS sessions can change their `uuid`.** The iOS app builds a session from stage samples (see [platforms.md](platforms.md#records-ios-builds-itself)) and derives its `uuid` from the earliest stage. The `uuid` stays the same while a night grows at its end, but it changes when a sample that starts earlier is added later (an iPhone's `in_bed` written at wake time, a third-party app that syncs late), when the earliest stage is deleted, and when the app's read window cuts the night at its start. The same night then arrives under a second `uuid`, and a receiver that only upserts on `uuid` keeps both. A receiver that stores iOS sleep sessions SHOULD replace every stored session from the same record `source` that overlaps an arriving one in time (R21). When one of those came from a payload with a higher `sequence`, keep the stored ones and drop the arriving session instead. Apply this against sessions stored from earlier payloads, not between the sessions of one payload: the iOS app can split one night into two sessions that overlap (see [platforms.md](platforms.md#records-ios-builds-itself)), and both arrive together.
 
-**A stage deletion does not send the night again.** On iOS a sleep deletion names a stage, by `stages[].uuid`, not the session, and the app only rebuilds a session around samples that were added. Remove the stage from the stored session that holds it, keep the session's other fields, and recompute what you derived from it; drop the session when no stage is left.
+**A stage deletion does not send the night again.** On iOS a sleep deletion names a stage, by `stages[].uuid`, not the session, and the app only rebuilds a session around samples that were added. A receiver that stores sleep sessions SHOULD remove the stage from the stored session that holds it, keep the session's other fields, and recompute what it derived from it; it drops the session when no stage is left (R35).
 
 On Android, sessions of one `source` that overlap are versions of one night (step 4 above), not a night that changed its `uuid`: keep them, and count one.
 
@@ -156,7 +185,7 @@ For each entry, drop the stored record with that `uuid` from the record type nam
 
 - **Per-sample types on Android.** A deletion in `heart_rate`, `speed`, `power`, `cycling_pedaling_cadence`, `steps_cadence` or `skin_temperature` names the Health Connect record, while its samples arrived as `<record id>#<epoch milliseconds>`. Drop every stored sample whose `uuid` starts with that id followed by `#`. Such a record is always sent with all of its samples, so when samples of a record id arrive, a receiver can also replace every stored sample of that id with the ones in the payload; that removes samples the source took out when it rewrote the record.
 - **An unknown `uuid` is not an error.** The record may never have reached this receiver. Ignore it.
-- **A deleted `uuid` can come back.** Some sources revise a record by deleting it and writing it again under the same id. When a record arrives in a payload with a higher `sequence` than the one that deleted it, store it again.
+- **A deleted `uuid` can come back.** Some sources revise a record by deleting it and writing it again under the same id. When a record arrives in a payload with a higher `sequence` than the one that deleted it, store it again. Where `sequence` cannot be compared, `timestamp` takes its place: the payload must not be older than the deletion (R25, [Tombstones](#tombstones)).
 - **Deletions first.** Within one payload, apply `deleted_records` before the records. Android 1.18.0 to 1.21.0 could name a `uuid` as deleted and send it as a record in the same payload; the current apps never do.
 - **A deletion can arrive twice.** Dropping a record that is already gone changes nothing.
 - **iOS** has its own cases: a sleep deletion names a stage ([Sleep](#sleep)), and an active energy sample is named under both `active_calories` and `total_calories`. See [platforms.md](platforms.md#deletions-on-ios).
@@ -172,9 +201,9 @@ A deletion in a bucketed series still names the record's `uuid`. A receiver that
 
 ## Buckets
 
-A series the user set to a resolution arrives as [buckets](payload.md#buckets). Store a bucket keyed on the record type and `bucket_start`. Windows are aligned to the clock in UTC, so buckets from different syncs line up.
+A series the user set to a resolution arrives as [buckets](payload.md#buckets). A receiver that stores buckets keys them on the record type and `bucket_start` (R33). Windows are aligned to the clock in UTC, so buckets from different syncs line up.
 
-A window is normally sent once, after it has closed. It can still come again: a watch uploads hours later, a source rewrites its last hour, a record is edited, a backfill sends the range again. What to do with a bucket for a window that is already stored depends on one field:
+A window is normally sent once, after it has closed. It can still come again: a watch uploads hours later, a source rewrites its last hour, a record is edited, a backfill sends the range again. What to do with a bucket for a window that is already stored depends on one field, and a receiver that stores buckets MUST follow it (R33):
 
 - **`"complete": true`: replace the stored window.** The bucket holds every record the window had when it was built. Adding it to the stored one would count records twice. Only accumulated series (`total`) carry it.
 - **No `complete`: combine with the stored window.** The bucket holds only what changed. Add the `sample_count`s, add the `total`s, take the smaller `min` and the larger `max`, and weight the averages:
@@ -222,6 +251,6 @@ Android only. Every [Screen Time payload](payload.md#screen-time-payload) holds 
 - The newest is the payload with the highest `sequence`, not the one that arrived last.
 - Do not ignore a late payload as a whole: its oldest date may be one that no newer payload covers.
 - Replace a day's `apps` as a whole. When the user changes which apps are sent, the days that come again no longer hold the apps that were filtered out.
-- `slots` follow the same rule per day: replace a day's slots as a whole. A day that arrives without the `slots` key keeps the slots already stored; a day with `"slots": []` had no use.
+- `slots` follow the same rule per day: replace a day's slots as a whole. A day that arrives without the `slots` key keeps the `slots` and `slot_minutes` already stored (R34): take the rest of the day from the arriving one and carry those two over. A day with `"slots": []` had no use, and replaces the stored slots with none.
 
 After more than a week without a delivery, the days that fell out of the 7-day range are lost.

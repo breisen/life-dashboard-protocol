@@ -6,6 +6,7 @@ How a payload travels from the phone to a receiver: the HTTP request, the signat
 
 - [The request](#the-request)
 - [Signature](#signature)
+- [Parsing the body](#parsing-the-body)
 - [Responses](#responses)
 - [Redirects](#redirects)
 - [Size and batching](#size-and-batching)
@@ -27,11 +28,11 @@ Authorization: Bearer <a header the user added>
 |---|---|
 | Method | `POST`, to the address as the user entered it |
 | `Content-Type` | `application/json; charset=utf-8` from Android, `application/json` from iOS |
-| Body | One JSON object, UTF-8, not compressed |
+| Body | One JSON object, UTF-8, not compressed, without a byte order mark, see [Parsing the body](#parsing-the-body) |
 | `X-Signature` | `sha256=<lowercase hex>`, only when the user set a signing secret for this address |
 | Other headers | Whatever the user added for this address, such as `Authorization`. An address added by [pairing](pairing.md) starts with none |
-| TLS | `https://`, with a certificate the phone trusts. Android trusts the system's certificate authorities only, not ones the user installed. iOS leaves trust to the system, which includes a certificate authority profile the user installed and fully trusted. Both apps can present a client certificate (mTLS) when the user installed one |
-| Plain `http://` | Android: after the user switches on plain HTTP, one switch for the whole app that pairing an `http://` code also switches on; it then applies to every address. iOS: to an IP address (a public one too), a `.local` name or a name without a dot; other names are refused by iOS. What plain HTTP exposes is in [security.md](security.md#tls-and-plain-http) |
+| TLS | `https://`, with a certificate the phone trusts. A sender never turns `https://` into `http://` (S8). Android trusts the system's certificate authorities only, not ones the user installed. iOS leaves trust to the system, which includes a certificate authority profile the user installed and fully trusted. Both apps can present a client certificate (mTLS) when the user installed one |
+| Plain `http://` | Only to an address on [the user's own network](README.md#terms), or when the user asked for it (S8). Android: after the user switches on plain HTTP, one switch for the whole app that pairing an `http://` code also switches on; it then applies to every address. iOS: to an IP address (a public one too), a `.local` name or a name without a dot; other names are refused by iOS. What plain HTTP exposes is in [security.md](security.md#tls-and-plain-http) |
 
 A sender has a list of addresses. Every payload goes to every address in the list, each signed with that address's own secret and sent with that address's own headers. What is set for one address is never sent to another.
 
@@ -65,9 +66,31 @@ def signature_is_valid(secret: str, body: bytes, presented: Optional[str]) -> bo
 
 The first check keeps a missing header, or one with bytes outside ASCII, from raising an error that a framework turns into a `500` or even a `200`.
 
-Without a secret in the app there is no `X-Signature`, and a receiver can only tell the sender by a custom header or by the address. A receiver SHOULD require a secret (R15). A short or typed secret can be guessed offline from one captured request, so use a generated one: both apps have a **Generate** button, and [pairing](pairing.md) always carries a generated one.
+Without a secret in the app there is no `X-Signature`, and a receiver can only tell the sender by a custom header or by the address. A receiver SHOULD require a secret (R15). A short or typed secret can be guessed offline from one captured request, so use a generated one of 32 random bytes (R27, S9): both apps have a **Generate** button that makes one, and [pairing](pairing.md) always carries a generated one. A sender SHOULD warn about a typed secret shorter than 32 characters and still accepts it (S14).
 
 The signature has no timestamp or nonce and does not cover the URL, so a captured request can be sent again and still verifies. What that means, and what it does not, is in [security.md](security.md#replay). More test input is in [vectors/](../vectors/), and working code in [receivers/](../receivers/).
+
+## Parsing the body
+
+The body is one JSON object in UTF-8, as [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) defines JSON (S1). A sender writes no byte order mark and no token JSON does not have (S10). A receiver verifies the signature over the bytes as they arrived and then parses them just as strictly (R29), so that every receiver gives the same answer to the same bytes:
+
+| Body | What a receiver does |
+|---|---|
+| A JSON object | Reads it |
+| Starts with a UTF-8 byte order mark, the bytes `EF BB BF` | MAY skip the mark and read what follows; the [reference receivers](../receivers/) do, and respond with `2xx`. A receiver that does not skip it responds with `400`. The signature covers the mark either way |
+| Bytes that are not UTF-8 | Stores nothing and responds with `400` (R29) |
+| `NaN`, `Infinity`, `-Infinity`, or anything else JSON does not have: a comment, a trailing comma, a single-quoted string | Stores nothing and responds with `400` (R29) |
+| JSON that is not an object: an array, a string, a number | Stores nothing, and MAY respond with `400` |
+| `"protocol": null` | Reads it as a body without `protocol`, so as 1.x (R30) |
+| A `protocol` with a major version other than `1` | Does not read it as 1.x (R11) and responds with `400` (R16). The reference receivers treat a `protocol` that is not a string, such as the number `2`, the same way |
+
+Most JSON parsers are stricter or looser than this by default, so check yours:
+
+- Python's `json.loads` accepts `NaN` and `Infinity`. Pass `parse_constant` a function that raises, and decode the bytes with `body.decode("utf-8")` so that invalid UTF-8 raises too.
+- JavaScript's `JSON.parse` refuses `NaN`, but `Buffer.toString("utf8")` replaces invalid bytes without an error. Decode with `new TextDecoder("utf-8", { fatal: true })`.
+- A parser that reads `NaN` stores a value that no other receiver, database or chart reads the same way, which is why R29 is a MUST.
+
+The apps never send any of these bodies. A `400` here means the same as elsewhere: the payload stays queued for a week and is then dropped, see [Responses](#responses).
 
 ## Responses
 

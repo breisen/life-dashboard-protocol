@@ -2,9 +2,9 @@
 
 A receiver can let a user connect a phone by scanning one QR code. The code is a link that carries the receiver's webhook address and a signing secret. The app shows what the code will change, saves it when the user taps **Pair**, and sends a signed [test ping](transport.md#test-ping) right away, so the receiver knows it worked.
 
-The [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha) and the [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) hand out these codes. The [Android app](https://github.com/owen282000/life-dashboard-companion-app) and the [iOS app](https://github.com/owen282000/life-dashboard-companion-app-ios) read them. This page is the whole format: a receiver can build a code in any language without a library.
+The [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha) and the [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) hand out these codes. The [Android app](https://github.com/owen282000/life-dashboard-companion-app) and the [iOS app](https://github.com/owen282000/life-dashboard-companion-app-ios) read them. This page is the whole format: a receiver can build a code in any language without a library. Pairing is not tied to the Life Dashboard apps: the fragment of the link is the standard, and another sender reads the same fragment behind a landing page of its own, see [Landing pages](#landing-pages).
 
-Pairing is an optional part of the protocol. The requirements on this page apply to a receiver that hands out pairing codes, in addition to the ones in [Conformance](README.md#conformance). [The link](#the-link), [Fields](#fields), [Encoding](#encoding) and [The secret](#the-secret) are the format. The other sections describe what the apps do with a link today; the text the apps show can change in any app release.
+Pairing is an optional part of the protocol. The requirements on this page apply to a receiver that hands out pairing codes and to a sender that reads them, in addition to the ones in [Conformance](README.md#conformance). [The link](#the-link), [Fields](#fields), [Encoding](#encoding), [The secret](#the-secret) and [Landing pages](#landing-pages) are the format. The other sections describe what the Life Dashboard apps do with a link today; the text the apps show can change in any app release.
 
 ## Contents
 
@@ -17,6 +17,7 @@ Pairing is an optional part of the protocol. The requirements on this page apply
 - [The secret](#the-secret)
 - [On the phone](#on-the-phone)
 - [After Pair: the test ping](#after-pair-the-test-ping)
+- [Landing pages](#landing-pages)
 - [The landing page](#the-landing-page)
 - [iOS](#ios)
 - [What a receiver shows](#what-a-receiver-shows)
@@ -34,7 +35,13 @@ A code carries an address and a secret. Nothing in it changes what the phone sen
 
 ## The link
 
-A pairing code is an `https` link with every value after the `#`:
+A pairing code is an `https` link with every value after the `#`. The part after the `#`, the fragment, is what this page standardises, and it is the same for every sender:
+
+```
+v=1&url=<address>&secret=<secret>&name=<name>&sources=<sources>
+```
+
+The part before the `#` says which sender opens the code. For the Life Dashboard apps it is this landing page:
 
 ```
 https://owen282000.github.io/life-dashboard-companion-app/pair#v=1&url=<address>&secret=<secret>&name=<name>&sources=<sources>
@@ -62,7 +69,7 @@ The `lifedashboard://` form is for a button on a web page that is already open o
 
 A code MUST keep `url` and `secret` within the limits above, since the apps refuse a code that breaks them. Field order does not matter. Fields the app does not know are ignored, so a newer generator can add one without breaking older apps. A field that appears twice keeps its last value.
 
-`sources` names sections of the Android app. `health_connect` is the Health section on both platforms, also on iOS where the data comes from Apple Health. A code whose `sources` names nothing the app knows is refused: "This receiver does not accept anything this app can send."
+`sources` names sections of the Android app. `health_connect` is the Health section on both platforms, also on iOS where the data comes from Apple Health. For a sender that is not a Life Dashboard app the two values mean the same two kinds of payload: `health_connect` its health payloads, whatever `source` it sends them with, and `screen_time` its Screen Time payloads. A code whose `sources` names nothing the app knows is refused: "This receiver does not accept anything this app can send."
 
 There is no field for a phone label or a user. A receiver that tells phones apart puts that in `url`, as the Stack does with `/webhook/<label>`, for example `https://health.example.com/webhook/7f3c9a2e5b`. Such a path is a routing key, not a credential: make it hard to guess, and give every person their own secret, since the signature does not cover the URL ([security.md](security.md#one-secret-per-person)).
 
@@ -132,7 +139,7 @@ The iOS app also refuses an address with a user name or password in it (`https:/
 
 The secret is the only thing that proves a request comes from the phone that scanned the code.
 
-- A receiver that generates a secret MUST take it from a cryptographically secure random generator, with at least 128 bits of entropy; 32 bytes is recommended. The integration and the Stack use `secrets.token_hex(32)`, 64 hex characters. `secrets.token_urlsafe(32)` or `crypto.randomBytes(32).toString("base64url")` work as well.
+- A receiver that generates a secret MUST take at least 32 bytes from a cryptographically secure random generator (R27). The integration and the Stack use `secrets.token_hex(32)`, 64 hex characters. `secrets.token_urlsafe(32)` or `crypto.randomBytes(32).toString("base64url")` work as well. Versions 1.0 and 1.1 asked for at least 128 bits here.
 - Keep it within what the apps accept: at most 512 characters and no whitespace. Printable ASCII avoids every encoding question.
 - The app uses it as text: the HMAC key is its UTF-8 bytes. A secret that looks like hex or base64 is not decoded ([transport.md](transport.md#signature)).
 - Give every person their own secret. A separate address is not enough: the signature does not cover the URL, so whoever holds a secret can sign data for every address that accepts it. Several phones of one person may share a secret.
@@ -170,6 +177,36 @@ The test ping stores no records (R6). A receiver can use it to show the user tha
 
 The app reads the body of the response to a ping only to check a signed answer ([answers.md](answers.md)). A receiver that does not implement it follows [transport.md](transport.md#test-ping) (R12); then any `2xx` stands. When the answer is signed, the app checks the signature and that the answer names this ping: a match confirms the pairing (the iOS sheet then says confirmed instead of delivered), and a mismatch fails the ping.
 
+## Landing pages
+
+The fragment is the standard. The address in front of it belongs to a sender, and each sender that reads pairing codes publishes its own:
+
+- **An `https` landing URL.** A page that reads the fragment in the browser, shows what the code will do, and hands the fragment unchanged to the sender's app. [The landing page](#the-landing-page) below describes the one of the Life Dashboard apps. A landing page MUST read every value from the fragment, MUST NOT send the fragment or a value from it to any server, and SHOULD load nothing from another origin.
+- **An app scheme**, such as `exampleapp://pair`, in front of the same fragment, for a button on a page that is already open on the phone. A custom scheme is not reserved for one app ([security.md](security.md#the-pairing-link)), so it is the second choice.
+
+The known landing pages:
+
+| Sender | Landing URL | App scheme | `source` of its payloads |
+|---|---|---|---|
+| Life Dashboard for Android and for iPhone | `https://owen282000.github.io/life-dashboard-companion-app/pair` | `lifedashboard://pair` | `health_connect`, `screen_time`, `healthkit_ios` |
+
+A sender gets a row here through a pull request to this file, with its landing URL, its scheme when it has one, and its `source` value ([payload.md](payload.md#the-source-field)). The table is a list of what exists, not a permission: a sender that is not listed works the same way.
+
+What a receiver does with this:
+
+- It SHOULD show the bare fragment as text that the user can copy, next to the QR code. A sender that the receiver has never heard of can take a pasted fragment, and the receiver needs no list of senders for it.
+- It puts an `https` landing link in the QR code, the Life Dashboard one unless the user picks another. It MAY let the user pick the landing page of another sender, from the table above or from its own list.
+- It MUST NOT build the link in front of a landing URL that came from a request, a query parameter or anything else the user did not choose in the receiver itself: the page at that address reads the secret.
+
+What a sender that is not a Life Dashboard app does:
+
+- It reads the fragment as steps 1, 3 and 4 of [How the app reads a link](#how-the-app-reads-a-link) describe: split at the first `#` by hand, split the fields before decoding them, check `v`, then `url` and `secret`, then `sources`, and refuse a `v` other than `1`.
+- It accepts its own landing URL and its own scheme in front of the fragment, and SHOULD accept a fragment that is pasted or scanned without anything in front of it, starting at `v=1&`.
+- Its scanner inside the app SHOULD also accept a code with another sender's landing URL in front, the Life Dashboard one in particular: the fragment is the same, and the receivers that exist today show only that one.
+- It shows the host of `url` before it saves anything, saves nothing until the user confirms, and sends a [test ping](transport.md#test-ping) after.
+
+The Life Dashboard apps do not change: they read the two shapes under [The link](#the-link) and nothing else.
+
 ## The landing page
 
 [`https://owen282000.github.io/life-dashboard-companion-app/pair`](https://owen282000.github.io/life-dashboard-companion-app/pair) is the page a code points at. It is the fallback, shown when the link is opened in a browser: on a phone without the app, in a browser that does not verify App Links, and always on an iPhone. It is a static page in the Android app's repository ([docs/pair/index.html](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/pair/index.html)), and it makes no request at all: no fetch, no fonts, no analytics, and a `no-referrer` policy.
@@ -197,7 +234,7 @@ A receiver that hands out codes shows, to the signed-in user only:
 
 - **The QR code** of the `https` link. Error correction M and a quiet zone of four modules scan well from a laptop screen; show it at least 4 cm (about 250 CSS pixels) wide, dark on light. A link with a 64 character secret and a local address makes a code of 61 to 69 modules across (QR version 11 to 13), which phone cameras read well at that size. The integration and the Stack use error correction M.
 - **Short steps**, such as the integration's: "Tap **Scan a pairing code** in the app, or point the phone's camera at the code. Check what it fills in and tap **Pair**. Tap **Sync Now**." The steps SHOULD put the in-app scanner first, for the reason under [iOS](#ios).
-- **The address and the secret as text**, behind a fold, for a user who cannot scan: both can be pasted into the app's settings by hand.
+- **The address and the secret as text**, behind a fold, for a user who cannot scan: both can be pasted into the app's settings by hand. In the same place, the fragment as one line of text to copy, for a sender that takes a pasted code ([Landing pages](#landing-pages)).
 - **Whether it worked.** Mark the phone as connected when the first validly signed request arrives, the test ping included.
 
 And it keeps the code private:

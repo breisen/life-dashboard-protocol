@@ -57,7 +57,7 @@ A sync from an Android phone with one new steps record, as it arrives:
 }
 ```
 
-An iPhone sends the same shape with `"source": "healthkit_ios"` and without `_diagnostics`.
+An iPhone sends the same shape with `"source": "healthkit_ios"` and without `_diagnostics`. Another sender sends the same shape with a `source` of its own, see [The source field](#the-source-field).
 
 ## Kinds of request
 
@@ -68,17 +68,17 @@ A request is one of these. The table is for reading a body; a receiver does not 
 | Test ping | `"test": true` | No |
 | Screen Time payload | `"source": "screen_time"` | Yes, see [Screen Time payload](#screen-time-payload) |
 | Backfill payload | `"backfill": true` | Yes, like a sync payload, see [Backfill fields](#backfill-fields). The payload of an empty window has no record arrays |
-| Sync payload | `source` is `health_connect` or `healthkit_ios`, with record arrays | Yes |
-| Deletion payload | The same `source`, with `deleted_records`, `deletions_unavailable` or `records_outside_window` and no record arrays | Apply the deletions |
-| Heartbeat | Only `timestamp`, `app_version`, `source` and `writeback` (Android) | No, see [Test ping and heartbeat](#test-ping-and-heartbeat) |
+| Sync payload | Any `source` but `screen_time`, with record arrays | Yes |
+| Deletion payload | A health payload with `deleted_records`, `deletions_unavailable` or `records_outside_window` and no record arrays | Apply the deletions, also when it carries a `writeback` block |
+| Heartbeat | A health payload with a `writeback` block and none of these: a record array, `daily_totals`, `activity_rings`, `deleted_records`, `deletions_unavailable`, `records_outside_window` | No, see [Test ping and heartbeat](#test-ping-and-heartbeat) |
 
 ## Top-level fields
 
 | Field | Type | Present |
 |---|---|---|
 | `timestamp` | date-time | Always: when the payload was built |
-| `app_version` | string | Always, except on a test ping from Android before 1.22.0: the sending app's version, such as `"1.36.0"` |
-| `source` | string | Always: `health_connect` (Android, health data), `healthkit_ios` (iOS, health data) or `screen_time` (Android, screen time) |
+| `app_version` | string | Always, except on a test ping from Android before 1.22.0: the sender's own version, such as `"1.36.0"`. Any string: each sender numbers its own releases |
+| `source` | string | Always: `health_connect` (Android, health data), `healthkit_ios` (iOS, health data), `screen_time` (screen time), or another sender's own value: [The source field](#the-source-field) |
 | `timezone` | string | Sync, deletion, backfill and Screen Time payloads: the phone's IANA time zone when the payload was built, such as `"Europe/Amsterdam"` |
 | `sequence` | integer | Sync, deletion, backfill and Screen Time payloads: a counter per install that only goes up, see [behaviour.md](behaviour.md#sequence-and-ordering) |
 | One key per [record type](#record-types) | array | Only when it holds at least one record |
@@ -92,9 +92,40 @@ A request is one of these. The table is for reading a body; a receiver does not 
 | `test`, `message` | | Test pings only |
 | `writeback` | object | Test pings, heartbeats, and Android health payloads to the Receive address of the [signed answer](answers.md) |
 | `_diagnostics` | object | Android health payloads with records, and the payload of an empty backfill window: [Diagnostics](#diagnostics) |
-| `protocol` | string | Never sent by 1.x apps. A body of a later major version carries it, such as `"2.0"`: see [A later major version](README.md#a-later-major-version) |
+| `protocol` | string | Never sent by 1.x apps. A body of a later major version carries it, such as `"2.0"`: see [A later major version](README.md#a-later-major-version). `"protocol": null` reads as absent (R30) |
 
 `timestamp` and `source` are the only fields every request has, and `app_version` every request of a current app. A top-level key a receiver does not know is ignored (R4).
+
+### The source field
+
+`source` says which kind of payload this is and which sender built it.
+
+| `source` | Sender | Kind of payload |
+|---|---|---|
+| `health_connect` | Life Dashboard for Android | Health payload |
+| `healthkit_ios` | Life Dashboard for iPhone | Health payload |
+| `screen_time` | Life Dashboard for Android, or another sender | [Screen Time payload](#screen-time-payload) |
+| Any other value, such as `com.example.healthapp` | Another sender | Health payload |
+
+- **`screen_time` means a Screen Time payload, every other value a health payload.** That is the whole rule for a receiver: it does not need to know a value to read the payload, and it does not reject one it does not know (R4).
+- **A sender that is not a Life Dashboard app uses a value of its own** (S11): a lowercase identifier of 2 to 64 characters that matches `^[a-z][a-z0-9_.-]{1,63}$`, the same on every payload it sends, test pings included. It SHOULD start with a name the sender controls, such as a reversed domain name (S16): `com.example.healthapp`, `io.github.someone.sleeplogger`. There is no registry of values; the prefix is what keeps two senders apart.
+- **`health_connect` and `healthkit_ios` say more than a name.** A receiver reads the method of `heart_rate_variability` from them (R28), and applies the rules for sessions the iOS app builds itself to `healthkit_ios` only (R21). A payload with another `source` gets neither: its records are upserted on `uuid` like any other, and its heart rate variability carries `method` (S12).
+- **A receiver SHOULD keep `source` with what it stores** (R36), so that a weight from one sender and a weight from another can be told apart later. The `source` inside a record is something else: the app or device that wrote that record on the phone, see [Records](#records).
+
+A sync from another sender:
+
+```json
+{
+  "timestamp": "2026-12-01T07:15:02Z",
+  "timezone": "Europe/Amsterdam",
+  "app_version": "0.4.2",
+  "source": "com.example.healthapp",
+  "sequence": 12,
+  "weight": [
+    { "kilograms": 75.5, "time": "2026-12-01T07:00:00Z", "uuid": "0b6f3c1e-58a4-4c0a-9d3e-2f1a7c9e4b10" }
+  ]
+}
+```
 
 ## Conventions
 
@@ -108,11 +139,65 @@ On iOS, `duration_seconds` is computed from the exact times before they are cut 
 - A record at one moment has `time`.
 - A sleep session has `session_end_time` and `duration_seconds`. It started at `session_end_time` minus `duration_seconds`.
 
-**Dates.** A `date` is a local day as `YYYY-MM-DD`. iOS cuts days in the phone's zone at the moment the payload was built, the zone named by `timezone`, also for the earlier days in the payload. Android asks Health Connect for local days, and Health Connect places each record by the UTC offset the record was written with; that is the zone of `timezone` unless the user travelled or a record came from a device in another zone. A record that crosses midnight counts in both days, in proportion, on both platforms, so a day's total is not the sum of the records whose `start_time` falls on that date. The exception is `screen_time[].date`, see [Screen Time payload](#screen-time-payload).
+**Dates.** A `date` is a local day as `YYYY-MM-DD`. iOS cuts days in the phone's zone at the moment the payload was built, the zone named by `timezone`, also for the earlier days in the payload. Android asks Health Connect for local days, and Health Connect places each record by the UTC offset the record was written with; that is the zone of `timezone` unless the user travelled or a record came from a device in another zone. A record that crosses midnight counts in both days, in proportion, on both platforms, so a day's total is not the sum of the records whose `start_time` falls on that date. The exception is `screen_time[].date`, see [Screen Time payload](#screen-time-payload). What this means for a user who travels is under [Which day a record belongs to](#which-day-a-record-belongs-to).
 
 **Numbers.** A field listed as integer is a JSON integer. A field listed as number is a decimal. Android always writes it with a decimal point (`75.0`, `1840.0`), and very small or large values can come in exponent notation (`1.0E-4`). iOS rounds to a fixed number of decimals per field and drops trailing zeros, so `97.0` arrives as `97`. Read every number field as a float.
 
 **Units.** Fixed per field and named in the tables below: meters, kilograms, kcal, liters, degrees Celsius, mmHg, mmol/L, percent from 0 to 100. The unit the user or the source app chose does not change them.
+
+### Which day a record belongs to
+
+A `date` in `daily_totals` and in `activity_rings` is a day in the phone's time zone at the moment the payload was built, and `timezone` names that zone. It is not always the zone the user was in when the data was recorded.
+
+An example. A user walks home in Amsterdam on 1 December from 00:10 to 00:40 local time, which is 23:10 to 23:40 UTC on 30 November. Later that day the user flies to New York, and the phone builds its next payload there, with `"timezone": "America/New_York"`:
+
+```json
+"steps": [
+  {
+    "count": 2400,
+    "start_time": "2026-11-30T23:10:00Z",
+    "end_time": "2026-11-30T23:40:00Z",
+    "uuid": "5d0c7c6e-1c0e-4a43-9d0b-6f0a3f4f8a21",
+    "metadata": { "last_modified": "2026-11-30T23:41:02Z", "recording_method": "automatic", "start_zone_offset": "+01:00", "end_zone_offset": "+01:00" }
+  }
+]
+```
+
+- **`daily_totals` from an iPhone** cuts every day in New York time, also the earlier days of the payload. The walk was at 18:10 on 30 November in New York, so its 2400 steps count under `2026-11-30`. A payload built in Amsterdam before the flight counted them under `2026-12-01`: the totals of the same two days change when the phone changes zone.
+- **`daily_totals` from Android** follows each record's own offset, the one the source wrote with it. The walk was written with `+01:00`, so it stays under `2026-12-01` wherever the phone is. A record that was written without an offset is placed in the phone's current zone, as on an iPhone.
+- **The record** carries no day at all: its times are UTC. Its own offset arrives only from Android, and only when the user switched [record metadata](#record-metadata) on: `metadata.zone_offset` for a record at one moment, `metadata.start_zone_offset` and `metadata.end_zone_offset` for one over a period.
+
+What a receiver SHOULD do (R37):
+
+- Store a `daily_totals` or `activity_rings` day under the `date` the sender gave it. Do not cut days again from the records: the totals count overlapping sources once, and the records do not.
+- To give a record a local day, use the record's own offset when it is present: 23:10 UTC with `+01:00` is 00:10 on 1 December. Without one, use the payload's `timezone`, knowing that it is where the phone was when it built the payload: in the example that gives 30 November.
+- Never use the UTC date. For anyone east or west of Greenwich it moves the evening or the early morning to the wrong day.
+
+A receiver that knows the user's home zone from its own settings MAY use that instead of `timezone`.
+
+### Plausible ranges
+
+The [schema](../schema/payload.schema.json) gives these fields a range. A value outside it is almost always a wrong unit or a broken source, so a receiver logs it; it does not refuse the payload for it ([README.md](README.md#the-schema)). The bounds are the ones Health Connect documents as valid for its records, which is all an Android phone can hold, and the same bounds are wide enough for what Apple Health holds.
+
+| Field | Range |
+|---|---|
+| `percentage` of `body_fat` and of the walking types | 0 to 100 |
+| `percentage` of `oxygen_saturation` | Above 1, up to 100. A value of 1 or less is a fraction that was not multiplied by 100: `97.0` is right, `0.97` is not |
+| `bpm` of `heart_rate` and `resting_heart_rate` | 1 to 300 |
+| `heart_rate_variability_millis` | Above 0. Health Connect holds an RMSSD from 1 to 200; an SDNN from Apple Health can be higher |
+| `celsius` of `body_temperature`, `basal_body_temperature` and `sleeping_wrist_temperature`, and `baseline_celsius` | 0 to 100 |
+| `kilograms` of `weight`, `lean_body_mass`, `bone_mass` and `body_water_mass` | Above 0, up to 1000 |
+| `meters` of `height` | Above 0, up to 3 |
+| `systolic` | 20 to 300 |
+| `diastolic` | 10 to 300 |
+| `mmol_per_liter` | Above 0, up to 50. A value in mg/dL falls outside |
+| `rate` of `respiratory_rate` | 0 to 1000 |
+| `vo2_ml_per_min_per_kg` | 0 to 100 |
+| `kilocalories_per_day` | 0 to 10000 |
+| `liters` of `hydration` | 0 to 100 |
+| Counts, distances, energy, durations, speeds, power and cadences | 0 or more. `meters` of `elevation_gained` has no bound: Health Connect lets a source write a negative one |
+
+The `avg`, `min` and `max` of a [bucket](#buckets) have the range of the series they summarise.
 
 ## Records
 
@@ -197,7 +282,7 @@ On iOS every sample has a `uuid` of its own. `activity_rings` is the one record 
 | `segments` | array | Android: the exercises or sets inside the session, each with `type` (Health Connect's [segment constant](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSegment) as a string of digits), `start_time`, `end_time` and optional `repetitions`. Left out when the recording app wrote none |
 | `laps` | array | Android: the laps, each with `start_time`, `end_time` and optional `meters`. Left out when there are none |
 
-`kcal` and `meters` are left out when the session has no such figure, when the figure is 0, when the user does not send active calories or distance, and on Android when the app ran out of time to ask for them in that sync. Read a missing one as unknown: when a stored copy of the same `uuid` has the figure, keep it.
+`kcal` and `meters` are left out when the session has no such figure, when the figure is 0, when the user does not send active calories or distance, and on Android when the app ran out of time to ask for them in that sync. Read a missing one as unknown: when a stored copy of the same `uuid` has the figure, keep it (R34).
 
 For one activity name across platforms, use `name` on Android and `type` on iOS, then map them with the table in [exercise-types.md](exercise-types.md).
 
@@ -288,9 +373,9 @@ Only `date` is always there. A ring without a goal and without progress is left 
 |---|---|---|---|
 | `heart_rate` | `bpm` integer | instant | A, I |
 | `resting_heart_rate` | `bpm` integer | instant | A, I |
-| `heart_rate_variability` | `heart_rate_variability_millis` number, ms. RMSSD from Android, SDNN from iOS | instant | A, I |
-| `blood_pressure` | `systolic` number, `diastolic` number, mmHg | instant | A, I |
-| `blood_glucose` | `mmol_per_liter` number | instant | A, I |
+| `heart_rate_variability` | `heart_rate_variability_millis` number, ms; `method`: `rmssd` or `sdnn`, optional. See [Heart rate variability](#heart-rate-variability) | instant | A, I |
+| `blood_pressure` | `systolic` number, `diastolic` number, mmHg; `body_position` and `measurement_location`, optional, see [Context of a reading](#context-of-a-reading) | instant | A, I |
+| `blood_glucose` | `mmol_per_liter` number; `relation_to_meal` and `meal_type`, optional, see [Context of a reading](#context-of-a-reading) | instant | A, I |
 | `oxygen_saturation` | `percentage` number, 0 to 100 | instant | A, I |
 | `respiratory_rate` | `rate` number, breaths per minute | instant | A, I |
 | `vo2_max` | `vo2_ml_per_min_per_kg` number | instant | A, I |
@@ -304,6 +389,52 @@ Only `date` is always there. A ring without a goal and without progress is left 
 "blood_pressure": [ { "systolic": 120.0, "diastolic": 80.0, "time": "2026-12-01T07:00:00Z" } ],
 "oxygen_saturation": [ { "percentage": 98.0, "time": "2026-12-01T07:00:00Z" } ]
 ```
+
+#### Heart rate variability
+
+`heart_rate_variability_millis` is one field for two measures. Health Connect holds RMSSD, the root mean square of successive differences between heartbeats ([HeartRateVariabilityRmssdRecord](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/HeartRateVariabilityRmssdRecord)). Apple Health holds SDNN, the standard deviation of the intervals between heartbeats ([heartRateVariabilitySDNN](https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/heartratevariabilitysdnn)). Both are in milliseconds and both are called heart rate variability, but they are not the same number for the same night, and a series that holds both shows a jump that never happened.
+
+`method` says which one a record holds:
+
+```json
+"heart_rate_variability": [
+  { "heart_rate_variability_millis": 42.5, "method": "rmssd", "time": "2026-12-01T03:10:00Z" }
+]
+```
+
+| `method` | Meaning |
+|---|---|
+| `rmssd` | Root mean square of successive differences |
+| `sdnn` | Standard deviation of the intervals between normal heartbeats |
+
+- `method` is optional, and the apps do not send it yet (Android 1.36.0, iOS 1.16.0). A sender SHOULD send it (S17), and a sender with a `source` of its own MUST (S12).
+- A record without `method` is read by the payload's `source`: `health_connect` is RMSSD, `healthkit_ios` is SDNN. For any other `source` the method is unknown.
+- A [bucket](#buckets) has no `method`. Read a bucketed series by `source` in the same way.
+- A receiver SHOULD NOT put both methods into one series (R28). Keep one series per method, or keep the method with every value, and do not compare or average across them.
+
+#### Context of a reading
+
+A blood glucose reading means something else after a meal than before one, and a blood pressure reading depends on posture and arm. Four optional fields carry that context:
+
+```json
+"blood_glucose": [
+  { "mmol_per_liter": 5.4, "relation_to_meal": "before_meal", "meal_type": "breakfast", "time": "2026-12-01T06:45:00Z" }
+],
+"blood_pressure": [
+  { "systolic": 120.0, "diastolic": 80.0, "body_position": "sitting_down", "measurement_location": "left_upper_arm", "time": "2026-12-01T07:00:00Z" }
+]
+```
+
+| Field | On | Values | In Health Connect | In Apple Health |
+|---|---|---|---|---|
+| `relation_to_meal` | `blood_glucose` | `unknown`, `general`, `fasting`, `before_meal`, `after_meal` | `BloodGlucoseRecord.relationToMeal` | The metadata key `HKMetadataKeyBloodGlucoseMealTime`: preprandial is `before_meal`, postprandial is `after_meal`. Nothing for `general` or `fasting` |
+| `meal_type` | `blood_glucose` | `unknown`, `breakfast`, `lunch`, `dinner`, `snack`, as on `nutrition` | `BloodGlucoseRecord.mealType` | Nothing |
+| `body_position` | `blood_pressure` | `unknown`, `standing_up`, `sitting_down`, `lying_down`, `reclining` | `BloodPressureRecord.bodyPosition` | Nothing |
+| `measurement_location` | `blood_pressure` | `unknown`, `left_wrist`, `right_wrist`, `left_upper_arm`, `right_upper_arm` | `BloodPressureRecord.measurementLocation` | Nothing |
+
+The values are the names of Health Connect's constants in lower case ([BloodGlucoseRecord](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/BloodGlucoseRecord), [BloodPressureRecord](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/BloodPressureRecord), [MealType](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/MealType)), and for blood pressure the same ones a [reading](answers.md#receive-readings-for-the-phone) carries back to the phone.
+
+No app sends these four today (Android 1.36.0, iOS 1.16.0); they are described here so that an app release can add them. A field that is left out and the value `unknown` mean the same: the source did not say. Health Connect's third field of a glucose record, the specimen source, has no field here.
 
 ### Sleep
 
@@ -558,7 +689,7 @@ Android only. A payload of its own, with `"source": "screen_time"`:
 | `screen_time[].filtered_screen_time_minutes` | integer | Foreground minutes of the apps that are sent. Only with `app_filter` |
 | `screen_time[].apps` | array | Apps with more than one minute that day: `package`, `name`, `minutes` (integer) and `last_used` (date-time). With a filter, only the apps it lets through |
 | `screen_time[].slot_minutes` | integer | The length of a slot, always `15`. Present on every day that carries `slots` |
-| `screen_time[].slots` | array | The day's use per quarter of an hour, oldest first, only the quarters with use. `[]` means no use that day; a day without the key is not covered by this payload |
+| `screen_time[].slots` | array | The day's use per quarter of an hour, oldest first, only the quarters with use. `[]` means no use that day; a day without the key is not covered by this payload, and a receiver keeps the slots it holds for it (R34) |
 | `slots[].start` | date-time | Start of the quarter, written with the phone's UTC offset at that moment (`Z` when the phone is on UTC) |
 | `slots[].minutes` | number | Foreground minutes in the quarter, one decimal, every app counted. At most `slot_minutes` |
 | `slots[].apps` | array | The apps of the quarter, most used first: `package` and `minutes` (one decimal). No `name`: look it up in the day's `apps` |
@@ -569,7 +700,9 @@ Minutes are foreground time. The launcher and the system UI are left out. An app
 
 A test ping proves that the URL and the secret work. It is described in [transport.md](transport.md#test-ping): `"test": true`, `message`, `timestamp`, `app_version`, `source` and `writeback`, and nothing to store.
 
-A heartbeat is the request an Android phone with Receive switched on makes to the Receive address of the [signed answer](answers.md) when a sync has nothing to send, and to ask for more readings:
+A heartbeat is a health payload that carries a `writeback` block and nothing else to act on: no record arrays, no `daily_totals`, no `activity_rings`, no `deleted_records`, no `deletions_unavailable` and no `records_outside_window`. That is the one definition, the same as in [Terms](README.md#terms), and R6 refers to it.
+
+Today it is the request an Android phone with Receive switched on makes to the Receive address of the [signed answer](answers.md) when a sync has nothing to send, and to ask for more readings:
 
 ```json
 {
@@ -580,7 +713,23 @@ A heartbeat is the request an Android phone with Receive switched on makes to th
 }
 ```
 
-It has no records, no `sequence` and no `timezone`. Android sends it only to the Receive address ([answers.md](answers.md#what-the-app-asks-for)), which it picks by the shape of the URL, so a receiver at such an address gets heartbeats whether or not it implements answers. A receiver stores nothing from a heartbeat (R6) and ignores `writeback` wherever it appears unless it implements answers.
+The app's heartbeat has only these four keys: no `sequence` and no `timezone`. Android sends it only to the Receive address ([answers.md](answers.md#what-the-app-asks-for)), which it picks by the shape of the URL, so a receiver at such an address gets heartbeats whether or not it implements answers. A receiver stores nothing from a heartbeat (R6) and ignores `writeback` wherever it appears unless it implements answers.
+
+A `writeback` block does not make a payload a heartbeat. Every health payload to the Receive address carries one, a deletion payload too:
+
+```json
+{
+  "timestamp": "2026-12-01T12:05:00Z",
+  "timezone": "Europe/Amsterdam",
+  "app_version": "1.36.0",
+  "source": "health_connect",
+  "sequence": 1844,
+  "deleted_records": [ { "type": "nutrition", "uuid": "abde87cd-1097-47ca-a262-0fdfe0a0b795" } ],
+  "writeback": { "protocol": 1, "types": ["weight"], "history": false, "answer": "body", "ack": [], "failed": [] }
+}
+```
+
+That is a deletion payload: a receiver applies its deletions (R8). A receiver that tells a heartbeat by its `writeback` block alone loses them.
 
 ## Diagnostics
 
