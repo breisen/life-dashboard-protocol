@@ -22,6 +22,12 @@ Every case has a level: "must" when a receiver that meets the MUSTs of the speci
 it, "should" when it also needs a SHOULD, "may" when it checks a choice the specification leaves
 open. vectors/README.md says which rule each case rests on. A case that needs a specification
 later than 1.0 names it in "since".
+
+Every request has a clock: the receiver's clock at the moment the request arrives, which decides
+together with the timestamp how payloads of different installs are ordered (R41). It is a second
+or two after the payload was built, or one second after the request before it when the payload
+arrives late; a case gives it by hand where the phone's clock is wrong. A case whose state is only
+reached on those clocks says "needs_clock".
 """
 
 from __future__ import annotations
@@ -34,15 +40,15 @@ import json
 import math
 import sys
 import uuid as uuidlib
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 OUT = Path(__file__).with_name("payloads.json")
 SENDERS_OUT = Path(__file__).with_name("senders.json")
 MALFORMED_OUT = Path(__file__).with_name("malformed.json")
-MALFORMED_VERSION = 1
-VECTORS_VERSION = 4
-SENDER_VECTORS_VERSION = 2
+MALFORMED_VERSION = 2
+VECTORS_VERSION = 5
+SENDER_VECTORS_VERSION = 3
 SPEC_VERSION = "1.3.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
@@ -754,6 +760,8 @@ TIME_FORMS = [
     ("time-offset-without-colon", "2026-11-26T19:00:07+0100", False, "an offset without a colon, which ISO 8601 has and "
      "RFC 3339 does not"),
 ]
+# When the new install's payload arrives in those cases, whatever a receiver makes of its timestamp.
+TIME_FORM_ARRIVES = "2026-11-26T18:00:09Z"
 # Two times that differ in the ninth digit of the fraction: payload 50 built one nanosecond before
 # the new install began. A receiver that keeps a time as a floating-point number calls them equal.
 NEW_1_NANOSECOND = new_install_1("2026-11-26T18:00:07.530118306Z")
@@ -1050,6 +1058,123 @@ IOS_SYNC_46 = ios_json({
 })
 
 
+# ------------------------------------------------------------------ a clock that is wrong
+
+# 27 November. One phone, whose clock is wrong for a while, in three ways. The day total grows with
+# every payload, and every payload carries one steps record that no other repeats.
+def day_27(steps: int) -> dict:
+    return {"date": "2026-11-27", "steps": steps, "distance_meters": round(steps * 0.75, 1),
+            "active_calories": round(steps * 0.05, 1), "total_calories": round(600 + steps * 0.05, 1), "floors_climbed": 0.0}
+
+
+def steps_27(count: int, start: str, end: str, uuid: str) -> dict:
+    return {"count": count, "start_time": f"2026-11-27T{start}:00Z", "end_time": f"2026-11-27T{end}:00Z",
+            "uuid": uuid, "source": FITBIT}
+
+
+def sync_27(timestamp: str, sequence: int, steps: int, record: dict, **more: object) -> str:
+    return android_health(timestamp, sequence, totals=[day_27(steps)], records={"steps": [record]}, **more)
+
+
+# The clock of the phone says 2099 while payload 6 is built, and is right again for 7, 8 and 9.
+# Payload 6 waits in the outbox and arrives after 7.
+STEPS_27_A = steps_27(100, "07:30", "08:00", "3b7e9c12-5a4d-4f68-8e21-c0d9a6b4f715")
+STEPS_27_B = steps_27(50, "07:00", "07:30", "9f2a6d40-1c8b-4e53-b7a9-2e4f8c1d0a36")
+STEPS_27_C = steps_27(200, "08:00", "08:15", "c41d8e75-6b2f-4a90-9d3c-7a5e1f0b8c29")
+STEPS_27_D = steps_27(100, "08:15", "08:30", "58e0b3a9-d7c6-4f12-a4e8-1b9c6d2f7e03")
+AHEAD_7 = sync_27("2026-11-27T08:00:01.204Z", 7, 100, STEPS_27_A)
+AHEAD_6_IN_2099 = sync_27("2099-01-01T00:00:03.511Z", 6, 50, STEPS_27_B)
+AHEAD_8 = sync_27("2026-11-27T08:15:02.870Z", 8, 300, STEPS_27_C)
+AHEAD_9 = sync_27("2026-11-27T08:30:01.655Z", 9, 400, STEPS_27_D)
+
+# The app is installed again while the clock of the phone says 2099, and reads the day again. Then
+# the clock is set right, and payload 2 deletes the meal that payload 1 carried.
+MEAL_27 = {"calories": 380.0, "protein_grams": 18.0, "carbs_grams": 44.0, "fat_grams": 12.5,
+           "name": "Yoghurt with granola", "meal_type": "breakfast",
+           "start_time": "2026-11-27T07:40:00Z", "end_time": "2026-11-27T07:40:00Z",
+           "uuid": "a6c3f1e8-0b9d-4d27-8f54-e1a7c2b6d930", "source": CRONOMETER}
+STEPS_27_E = steps_27(800, "08:00", "09:00", "e07b4c26-9a1f-4d85-b3e2-6c8d0f5a1b47")
+STEPS_27_F = steps_27(100, "09:00", "09:30", "1d5a9e63-4c7b-4f08-a2d6-8b3e7f1c9a50")
+STEPS_27_G = steps_27(50, "09:30", "09:45", "7c2f0b84-e5a1-4d39-96c7-0a4d8e2b6f13")
+WRONG_OLD_31 = android_health("2026-11-27T09:00:02.300Z", 31, totals=[day_27(800)],
+                              records={"steps": [STEPS_27_E], "nutrition": [MEAL_27]})
+WRONG_NEW_1_IN_2099 = android_health("2099-11-27T09:30:05.112Z", 1, totals=[day_27(900)],
+                                     records={"steps": [STEPS_27_E, STEPS_27_F], "nutrition": [MEAL_27]})
+WRONG_NEW_2 = android_health("2026-11-27T09:45:00.877Z", 2, deleted=[{"type": "nutrition", "uuid": MEAL_27["uuid"]}],
+                             totals=[day_27(950)], records={"steps": [STEPS_27_G]})
+
+# Payload 11 is built at 12:00 and waits in the outbox. Then the clock of the phone is set back an
+# hour: payload 12 says 11:05 and arrives when the receiver's clock says 12:05, 11 arrives after
+# it, and payload 13 says 11:20.
+STEPS_27_H = steps_27(50, "11:30", "12:00", "b92e6a07-3f5c-4d18-8a4b-d6c1e9f20735")
+STEPS_27_I = steps_27(150, "12:00", "12:05", "40a8d1f5-c62e-4b97-b0d3-5e7a9c3f1b68")
+STEPS_27_J = steps_27(100, "12:05", "12:20", "d3f7b520-8e1a-4c64-9f2d-a0b6c4e8d179")
+BACK_11 = sync_27("2026-11-27T12:00:00.412Z", 11, 50, STEPS_27_H)
+BACK_12 = sync_27("2026-11-27T11:05:00.230Z", 12, 200, STEPS_27_I)
+BACK_13 = sync_27("2026-11-27T11:20:01.008Z", 13, 300, STEPS_27_J)
+
+# Fitbit writes the deleted night again, in a payload that says 05:30: the clock of the phone was
+# set back an hour after the deletion of 06:15. The sequence still says which came last.
+NIGHT_3003_CLOCK_BACK = android_health(
+    "2026-11-21T05:30:02.145Z", 3003,
+    totals=[DT_19, DT_20_D, DT_21],
+    records={"sleep": [NIGHT_REVISED]},
+)
+
+# Two phones that send to one address, which R32 forbids: the old install goes on while a new one
+# has started. Each counts its own steps and its own sequence.
+STEPS_26_OTHER_A = {"count": 5000, "start_time": "2026-11-26T06:00:00Z", "end_time": "2026-11-26T09:10:00Z",
+                    "uuid": "2e8c4a16-f0d7-4b53-a9e1-7c3b5d9f0e42", "source": GARMIN}
+STEPS_26_OTHER_B = {"count": 200, "start_time": "2026-11-26T09:10:00Z", "end_time": "2026-11-26T09:25:00Z",
+                    "uuid": "86b1d9e3-2a5f-4c70-8d46-f3e0a7c1b295", "source": GARMIN}
+STEPS_26_D = {"count": 100, "start_time": "2026-11-26T09:15:00Z", "end_time": "2026-11-26T09:20:00Z",
+              "uuid": "f5a0c7d2-1e96-4b38-a7c4-3d8b2e6f9a01", "source": FITBIT}
+DT_26_OTHER_5200 = {**DT_26_NEW, "steps": 5200, "distance_meters": 3910.9}
+DT_26_AT_51 = {**DT_26_AT_50, "steps": 1100, "distance_meters": 827.1}
+OTHER_PHONE_1 = android_health("2026-11-26T09:10:05.300Z", 1, totals=[DT_26_NEW], records={"steps": [STEPS_26_OTHER_A]})
+OTHER_PHONE_2 = android_health("2026-11-26T09:25:05.120Z", 2, totals=[DT_26_OTHER_5200], records={"steps": [STEPS_26_OTHER_B]})
+OLD_51 = android_health("2026-11-26T09:20:01.640Z", 51, totals=[DT_25, DT_26_AT_51], records={"steps": [STEPS_26_D]})
+
+# Buckets across a reinstall. The old install sent the hour from 08:00 with 20 steps and went on
+# to payload 50, which does not arrive. A watch uploads, the app is installed again, and its first
+# payload sends that hour whole with 500 steps and a minute of heart rate. Then payload 50 arrives.
+HR_26_0858 = measured("2026-11-26T08:58:00Z", "2026-11-26T08:59:00Z", 4, 70.5, 68.0, 74.0, [FITBIT])
+HR_26_0859_NEW = measured("2026-11-26T08:59:00Z", "2026-11-26T09:00:00Z", 4, 73.5, 71.0, 76.0, [FITBIT, GARMIN])
+HR_26_0859_OLD = measured("2026-11-26T08:59:00Z", "2026-11-26T09:00:00Z", 2, 72.0, 71.0, 73.0, [FITBIT])
+HR_26_0910 = measured("2026-11-26T09:10:00Z", "2026-11-26T09:11:00Z", 3, 66.0, 64.0, 69.0, [FITBIT])
+STEPS_26_08_AT_49 = accumulated("2026-11-26T08:00:00Z", "2026-11-26T09:00:00Z", 1, 15.0, [FITBIT], True)
+STEPS_26_08_AT_50 = accumulated("2026-11-26T08:00:00Z", "2026-11-26T09:00:00Z", 2, 20.0, [FITBIT], True)
+STEPS_26_08_NEW = accumulated("2026-11-26T08:00:00Z", "2026-11-26T09:00:00Z", 9, 500.0, [FITBIT, GARMIN], True)
+OLD_49_BUCKETS = android_health(OLD_49_TIME, 49, buckets={"heart_rate": [HR_26_0858], "steps": [STEPS_26_08_AT_49]},
+                                resolutions=RESOLUTIONS, totals=[DT_25, DT_26_AT_49])
+OLD_50_BUCKETS = android_health(OLD_50_TIME, 50, buckets={"heart_rate": [HR_26_0859_OLD, HR_26_0910], "steps": [STEPS_26_08_AT_50]},
+                                resolutions=RESOLUTIONS, totals=[DT_25, DT_26_AT_50])
+NEW_1_BUCKETS = android_health(NEW_1_TIME, 1, buckets={"heart_rate": [HR_26_0859_NEW], "steps": [STEPS_26_08_NEW]},
+                               resolutions=RESOLUTIONS, totals=[DT_25, DT_26_NEW])
+
+# A whole window from a late payload of the same install. A watch uploads, and sync 1861 sends the
+# hour from 08:00 again, whole, with 500 steps, and two more samples for the minute from 09:10.
+# Sync 1860, built a quarter of an hour before it with the hour as it stood then, arrives after it.
+HR_0910_FIRST = measured("2026-11-20T09:10:00Z", "2026-11-20T09:11:00Z", 3, 66.0, 64.0, 69.0, [FITBIT])
+HR_0910_MORE = measured("2026-11-20T09:10:00Z", "2026-11-20T09:11:00Z", 2, 71.0, 70.0, 72.0, [GARMIN])
+HR_0910_BOTH = measured("2026-11-20T09:10:00Z", "2026-11-20T09:11:00Z", 5, 68.0, 64.0, 72.0, [GARMIN, FITBIT])
+STEPS_08_AT_1860 = accumulated("2026-11-20T08:00:00Z", "2026-11-20T09:00:00Z", 2, 20.0, [FITBIT], True)
+STEPS_08_AT_1861 = accumulated("2026-11-20T08:00:00Z", "2026-11-20T09:00:00Z", 9, 500.0, [FITBIT, GARMIN], True)
+BUCKETS_1860 = android_health("2026-11-20T09:16:02.118Z", 1860, buckets={"heart_rate": [HR_0910_FIRST], "steps": [STEPS_08_AT_1860]},
+                              resolutions=RESOLUTIONS, totals=[DT_18, DT_19, DT_20_E])
+BUCKETS_1861 = android_health("2026-11-20T09:31:01.440Z", 1861, buckets={"heart_rate": [HR_0910_MORE], "steps": [STEPS_08_AT_1861]},
+                              resolutions=RESOLUTIONS, totals=[DT_18, DT_19, DT_20_F])
+
+# One name twice in one object. JSON's grammar allows it and parsers differ on which of the two
+# they keep, so two programs that read the same signed bytes see two payloads: at the top, inside
+# a record, with one of the two written with an escape, and in an object a receiver does not read.
+NAME_TWICE = [STEPS_SYNC.replace('"sequence":1842', '"sequence":1842,"sequence":1843'),
+              STEPS_SYNC.replace('"count":412', '"count":412,"count":0'),
+              with_field(STEPS_SYNC, '"\\u0073ource":"screen_time"'),
+              with_field(STEPS_SYNC, '"added_later":{"a":{"b":1,"b":2}}')]
+assert all(body != STEPS_SYNC and isinstance(json.loads(body), dict) for body in NAME_TWICE)
+
+
 # ------------------------------------------------------------------ cases
 
 def ok(body: str, secret: str = SECRET) -> dict:
@@ -1060,12 +1185,53 @@ def refused(body: str, signature: str | None, why: str) -> dict:
     return {"body": body, "signature": signature, "expect": {"status": 401, "signature": why}}
 
 
-def invalid(body: str | bytes, status: int) -> dict:
+def invalid(body: str | bytes, status: int, level: str | None = None) -> dict:
     """A correctly signed body that no conforming sender writes. Bytes that are not UTF-8 cannot be a
-    JSON string, and a byte order mark would be easy to lose in one, so those go in body_base64."""
+    JSON string, and a byte order mark would be easy to lose in one, so those go in body_base64.
+    level "should" marks a status that is a SHOULD in a case whose state is a MUST."""
     request = {"body_base64": base64.b64encode(body).decode("ascii")} if isinstance(body, bytes) else {"body": body}
     return {**request, "signature": sign(SECRET, body), "valid": False,
-            "expect": {"status": status, "signature": "valid"}}
+            "expect": {"status": status, **({"status_level": level} if level else {}), "signature": "valid"}}
+
+
+def at(clock: str, request: dict) -> dict:
+    """A request that arrives when the receiver's clock says this, where that is not one second after
+    the payload was built or after the request before it."""
+    return {**request, "clock": clock}
+
+
+CLOCK_FORM = "%Y-%m-%dT%H:%M:%SZ"
+# The moment a request arrives when nothing in it or before it says when: after every timestamp in the vectors.
+NO_TIME = "2026-11-28T12:00:00Z"
+
+
+def built(request: dict) -> int | None:
+    """The whole second after a payload was built, when its timestamp is a time in UTC with Z."""
+    try:
+        timestamp = json.loads(request["body"])["timestamp"]
+        return int(datetime.strptime(timestamp[:19] + "+0000", "%Y-%m-%dT%H:%M:%S%z").timestamp()) + 1 \
+            if timestamp[19:20] in "Z." and timestamp.endswith("Z") else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def with_clocks(case: dict) -> dict:
+    """The case with a clock on every request: a second or two after the payload was built, and at least
+    one second after the request before it. A timestamp that lies years ahead needs a clock given by hand."""
+    requests, last = [], None
+    for request in case["requests"]:
+        if "clock" in request:
+            now = int(datetime.strptime(request["clock"].replace("Z", "+0000"), "%Y-%m-%dT%H:%M:%S%z").timestamp())
+        else:
+            made = built(request)
+            assert made is None or made < 1_800_000_000, f"{case['name']}: give the clock of a payload built in the future"
+            arrived = [second + 1 for second in (made, last) if second is not None]
+            now = max(arrived) if arrived else int(datetime.strptime(NO_TIME.replace("Z", "+0000"), "%Y-%m-%dT%H:%M:%S%z").timestamp())
+        last = now
+        clock = datetime.fromtimestamp(now, tz=timezone.utc).strftime(CLOCK_FORM)
+        requests.append({**{k: v for k, v in request.items() if k not in ("clock", "expect")}, "clock": clock,
+                         "expect": request["expect"]})
+    return {**case, "requests": requests}
 
 
 def state(records: list[tuple[str, dict]] = (), days: list[tuple[str, dict]] = (),
@@ -1143,7 +1309,7 @@ CASES = [
     },
     {
         "name": "ios-body-measurements",
-        "level": "should",
+        "level": "must",
         "since": "1.1.0",
         "about": "Specification 1.1: an iOS sync with body_mass_index and waist_circumference, which the iPhone "
                  "app sends from 1.16.0, next to a steps record. A 1.1 receiver keeps them as records; a 1.0 "
@@ -1228,6 +1394,19 @@ CASES = [
                  "is not retired: when it arrives again in a later payload, store it again.",
         "secret": SECRET,
         "requests": [ok(NIGHT_3001), ok(NIGHT_DELETED_3002), ok(NIGHT_3003)],
+        "state": state(each("sleep", [NIGHT_REVISED]), each("daily_totals", [DT_19, DT_20_D, DT_21])),
+    },
+    {
+        "name": "written-again-after-the-clock-was-set-back",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "The same three payloads, with the clock of the phone set back an hour after the deletion: "
+                 "3001 sends the night, 3002 deletes it at 06:15, and 3003, which writes it again, says 05:30. "
+                 "Within one install sequence decides, also for a tombstone: 3003 is the later payload, and "
+                 "the night is stored again. The timestamp of a tombstone decides only where the sequences "
+                 "cannot be compared, across installs or without one (R25).",
+        "secret": SECRET,
+        "requests": [ok(NIGHT_3001), ok(NIGHT_DELETED_3002), ok(NIGHT_3003_CLOCK_BACK)],
         "state": state(each("sleep", [NIGHT_REVISED]), each("daily_totals", [DT_19, DT_20_D, DT_21])),
     },
     {
@@ -1316,6 +1495,7 @@ CASES = [
     {
         "name": "reinstall",
         "level": "should",
+        "needs_clock": True,
         "about": "After sync 1842 the app is reinstalled and its sequence starts again at 1. Payload 1 has a "
                  "lower sequence than 1842 but a later timestamp: a new install, not a late payload, so its day "
                  "applies. sequence orders payloads within one install only. Then 2, then 1 again, late: within "
@@ -1341,6 +1521,7 @@ CASES = [
         "name": "replay-after-new-install-deleted",
         "level": "should",
         "since": "1.2.0",
+        "needs_clock": True,
         "about": "3001 sends a night. The app is installed again: payload 1 reads the night again and payload 2 "
                  "deletes it. Then 3001 arrives again. Its sequence is higher than that of the deletion, but it "
                  "comes from the old install, and it was built before the deletion: the night stays deleted.",
@@ -1352,6 +1533,7 @@ CASES = [
         "name": "written-again-after-reinstall",
         "level": "should",
         "since": "1.2.0",
+        "needs_clock": True,
         "about": "3001 sends a night and 3002 deletes it. Fitbit writes it again under the same uuid, and the "
                  "first payload of a new install carries it. That payload was built after the deletion, so the "
                  "night is stored again: a deletion does not retire a uuid across installs either.",
@@ -1364,6 +1546,7 @@ CASES = [
         "name": "old-day-after-reinstall",
         "level": "should",
         "since": "1.3.0",
+        "needs_clock": True,
         "about": "Payload 49 of an install says 800 steps for today. The app is installed again and payload 1 of "
                  "the new install, built at 18:00, says 5000. Then payload 50 of the old install arrives, built "
                  "at 09:15 with 1000 steps. Its sequence is the highest of the three, but it was built before the "
@@ -1378,6 +1561,7 @@ CASES = [
         "name": "old-record-after-reinstall",
         "level": "should",
         "since": "1.3.0",
+        "needs_clock": True,
         "about": "The same three payloads around one record. A meal is edited in place, under the same uuid: "
                  "payload 49 has it as it was, payload 50 of the old install an edit of 09:10, and payload 1 of "
                  "the new install an edit made after the reinstall. Payload 50 arrives last. The stored copy came "
@@ -1390,6 +1574,7 @@ CASES = [
         "name": "old-deletion-after-reinstall",
         "level": "should",
         "since": "1.3.0",
+        "needs_clock": True,
         "about": "Payload 50 of the old install deletes the meal, and arrives after payload 1 of the new install "
                  "stored a newer copy of it. A deletion from a payload of an earlier install does not remove a "
                  "stored record that came from a payload with a later timestamp: the meal stays.",
@@ -1401,6 +1586,7 @@ CASES = [
         "name": name,
         "level": "should",
         "since": "1.3.0",
+        **({"needs_clock": True} if accepted else {}),
         "about": f"The three payloads of old-day-after-reinstall, with the timestamp of the new install's payload "
                  f"written as {text}: {why}. "
                  + ("It is a time, and names an instant after payload 49 was built: the payload shows a new "
@@ -1409,14 +1595,15 @@ CASES = [
                     "is lower than 49 and its day does not apply, and payload 50 then decides the day. The "
                     "payload is not refused for it, and its record is stored."),
         "secret": SECRET,
-        "requests": [ok(OLD_49), ok(new_install_1(text)) if accepted and text.endswith("Z")
-                     else {**ok(new_install_1(text)), "valid": False}, ok(OLD_50)],
+        "requests": [ok(OLD_49), at(TIME_FORM_ARRIVES, ok(new_install_1(text)) if accepted and text.endswith("Z")
+                                    else {**ok(new_install_1(text)), "valid": False}), ok(OLD_50)],
         "state": NEW_INSTALL_DECIDES if accepted else PAYLOAD_50_DECIDES,
     } for name, text, accepted, why in TIME_FORMS],
     {
         "name": "time-compared-to-the-last-digit",
         "level": "should",
         "since": "1.3.0",
+        "needs_clock": True,
         "about": "The new install's payload is built at 18:00:07.530118306 and payload 50 of the old install at "
                  "18:00:07.530118305, one nanosecond earlier. Times are compared as instants, to the last digit "
                  "of the fraction: payload 50 is of the earlier install and the day stays at 5000. A receiver "
@@ -1424,6 +1611,124 @@ CASES = [
         "secret": SECRET,
         "requests": [ok(OLD_49), ok(NEW_1_NANOSECOND), ok(OLD_50_NANOSECOND_BEFORE)],
         "state": NEW_INSTALL_DECIDES,
+    },
+    {
+        "name": "old-payload-at-the-start-of-the-new-install",
+        "level": "should",
+        "since": "1.4.0",
+        "needs_clock": True,
+        "about": "The three payloads of old-day-after-reinstall, with payload 50 of the old install built at the "
+                 "very instant the new install began, 18:00:07.530: the iOS app writes whole seconds, so two "
+                 "payloads can say the same one. A payload with a sequence whose effective time is not later than "
+                 "the start of the current install comes from an earlier install, also at the same instant. At "
+                 "equal effective times the version the later install stored stays: the day stays at 5000, and the "
+                 "steps record that only payload 50 carries is stored.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49), ok(NEW_1), ok(old_install_50(NEW_1_TIME))],
+        "state": NEW_INSTALL_DECIDES,
+    },
+    {
+        "name": "old-deletion-at-the-start-of-the-new-install",
+        "level": "should",
+        "since": "1.4.0",
+        "needs_clock": True,
+        "about": "The same instant for a deletion: payload 50 of the old install deletes the meal and says "
+                 "18:00:07.530, the instant of the payload the new install began with, which stored a newer "
+                 "copy of that meal. The copy of the later install stays.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49_MEAL), ok(NEW_1_MEAL),
+                     ok(android_health(NEW_1_TIME, 50, deleted=[{"type": "nutrition", "uuid": MEAL_26["uuid"]}]))],
+        "state": state(each("nutrition", [MEAL_26_NEW]), each("daily_totals", [DT_25])),
+    },
+    {
+        "name": "two-installs-alternate",
+        "level": "should",
+        "since": "1.4.0",
+        "needs_clock": True,
+        "about": "Two phones send to one address, which a receiver that uses sequence must not allow (R32): "
+                 "the old install, at payload 49, and another phone that starts at 1. Each payload of the one "
+                 "looks like a new install after the other, and a receiver that only follows the sequence "
+                 "numbers lets the day flip on every sync, between the steps of two people. Payloads 49, 1, 50 "
+                 "and 2 arrive as they were built, and the day follows the latest. Then payload 51 of the old "
+                 "install arrives, built at 09:20, five minutes before payload 2: it is of an earlier install, "
+                 "its effective time decides, and the day of 09:25 stays. Its steps record is stored. A receiver "
+                 "says that two installs share the address, in its log or where its user sees it (R43); the "
+                 "state does not show that.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49), ok(OTHER_PHONE_1), ok(OLD_50), ok(OTHER_PHONE_2), ok(OLD_51)],
+        "state": state(each("steps", [STEPS_26_A, STEPS_26_OTHER_A, STEPS_26_B, STEPS_26_OTHER_B, STEPS_26_D]),
+                       each("daily_totals", [DT_25, DT_26_OTHER_5200])),
+    },
+    {
+        "name": "timestamp-in-2099",
+        "level": "should",
+        "since": "1.4.0",
+        "needs_clock": True,
+        "about": "The clock of the phone says 2099 while payload 6 is built, and is right again afterwards. "
+                 "Payload 7 arrives first, with 100 steps for today. Then payload 6 arrives, late, when the "
+                 "receiver's clock says 08:10 on 27 November 2026: its timestamp lies after that, so its "
+                 "effective time is 08:10, the moment it arrived. It cannot be told from a new install (a "
+                 "lower sequence, a later time), so its 50 steps apply and the install starts at 08:10. Payloads "
+                 "8 and 9, built at 08:15 and 08:30, are later than that start: their 300 and 400 steps apply. A "
+                 "receiver that orders by the timestamp as written keeps 2099 as the start of the install, takes "
+                 "every later payload for one of an earlier install, and holds 50 steps until 2099.",
+        "secret": SECRET,
+        "requests": [ok(AHEAD_7), at("2026-11-27T08:10:00Z", ok(AHEAD_6_IN_2099)), ok(AHEAD_8), ok(AHEAD_9)],
+        "state": state(each("steps", [STEPS_27_A, STEPS_27_B, STEPS_27_C, STEPS_27_D]), each("daily_totals", [day_27(400)])),
+    },
+    {
+        "name": "reinstall-with-the-clock-in-2099",
+        "level": "should",
+        "since": "1.4.0",
+        "needs_clock": True,
+        "about": "Payload 31 of an install carries a meal. The app is installed again while the clock of the "
+                 "phone says 2099: payload 1 reads the day again, the meal with it, and arrives when the "
+                 "receiver's clock says 09:30. Its effective time is that moment, and so is the start of the new "
+                 "install. Then the clock is set right, and payload 2, built at 09:45, deletes the meal and "
+                 "carries a new total. It is later than the start of the install by its effective time, and "
+                 "newer than payload 1 by its sequence: the meal goes and the day says 950 steps. A receiver "
+                 "that orders by the timestamp as written takes payload 2 for one of an earlier install, and "
+                 "keeps the meal and 900 steps.",
+        "secret": SECRET,
+        "requests": [ok(WRONG_OLD_31), at("2026-11-27T09:30:06Z", ok(WRONG_NEW_1_IN_2099)), ok(WRONG_NEW_2)],
+        "state": state(each("steps", [STEPS_27_E, STEPS_27_F, STEPS_27_G]), each("daily_totals", [day_27(950)])),
+    },
+    {
+        "name": "clock-set-back-then-a-late-payload",
+        "level": "should",
+        "since": "1.4.0",
+        "about": "Payload 11 is built at 12:00 with 50 steps and waits in the outbox. The clock of the phone is "
+                 "set back an hour. Payload 12 says 11:05 and 200 steps, and arrives when the receiver's clock "
+                 "says 12:05. Then payload 11 arrives: a lower sequence, and a timestamp later than that of "
+                 "payload 12. It is still a late payload of the same install: it was built before payload 12 "
+                 "arrived, which the receiver knows by its own clock, whatever the phone's said. Its day does "
+                 "not apply and its record does. Payload 13 says 11:20 and 300 steps, and applies: within one "
+                 "install sequence decides, and a clock that was set back blocks nothing. A receiver that "
+                 "compares the two timestamps takes payload 11 for a new install, drops the day to 50 steps, "
+                 "and refuses every payload the phone builds until its clock passes 12:00 again.",
+        "secret": SECRET,
+        "requests": [at("2026-11-27T12:05:01Z", ok(BACK_12)), at("2026-11-27T12:07:00Z", ok(BACK_11)),
+                     at("2026-11-27T12:20:02Z", ok(BACK_13))],
+        "state": state(each("steps", [STEPS_27_I, STEPS_27_H, STEPS_27_J]), each("daily_totals", [day_27(300)])),
+    },
+    {
+        "name": "old-buckets-after-reinstall",
+        "level": "should",
+        "since": "1.4.0",
+        "needs_clock": True,
+        "about": "Buckets across a reinstall. Payload 49 of an install sends the steps hour from 08:00 with 15 "
+                 "steps and a minute of heart rate. The app is installed again, and payload 1 of the new install, "
+                 "built at 18:00, sends that hour whole with 500 steps, and the minute from 08:59 with its four "
+                 "samples. Then payload 50 of the old install arrives, built at 09:15: the hour with complete "
+                 "and 20 steps, the minute from 08:59 with two samples and no complete, and a minute the "
+                 "receiver does not hold. It is of the earlier install, and the two windows it would change "
+                 "came from a payload with a later effective time: the hour stays at 500 and the minute is not "
+                 "added to. The minute from 09:10 is new and is stored.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49_BUCKETS), ok(NEW_1_BUCKETS), ok(OLD_50_BUCKETS)],
+        "state": state(days=each("daily_totals", [DT_25, DT_26_NEW]),
+                       buckets=each("heart_rate", [HR_26_0858, HR_26_0859_NEW, HR_26_0910])
+                       + each("steps", [STEPS_26_08_NEW])),
     },
     {
         "name": "android-heartbeat",
@@ -1473,6 +1778,21 @@ CASES = [
                        + each("steps", [STEPS_07_BOTH, STEPS_08_WHOLE])),
     },
     {
+        "name": "late-whole-bucket",
+        "level": "should",
+        "since": "1.4.0",
+        "about": "Sync 1861 sends the steps hour from 08:00 whole, with 500 steps, and two samples for a minute "
+                 "of heart rate. Then sync 1860 arrives, which waited in the outbox: the same hour with "
+                 "complete and 20 steps, as it stood a quarter of an hour earlier, and three samples for that "
+                 "minute. A whole window is a version, like a record or a day: it does not replace one that "
+                 "came from a payload with a higher sequence, and the hour stays at 500. A window without "
+                 "complete is a part that no other payload repeats: it is added, also from a late payload.",
+        "secret": SECRET,
+        "requests": [ok(BUCKETS_1861), ok(BUCKETS_1860)],
+        "state": state(days=each("daily_totals", [DT_18, DT_19, DT_20_F]),
+                       buckets=each("heart_rate", [HR_0910_BOTH]) + each("steps", [STEPS_08_AT_1861])),
+    },
+    {
         "name": "exercise-figures-left-out",
         "level": "should",
         "about": "After sync 1842, the run is renamed and 1845 sends it again under the same uuid, without kcal "
@@ -1510,7 +1830,7 @@ CASES = [
     },
     *[{
         "name": name,
-        "level": "should",
+        "level": "must",
         "since": "1.3.0",
         "about": f"After sync 1843, a payload built at 07:40 with \"sequence\": {json.dumps(value)}, {what}. sequence "
                  "is a whole number from 0 to 2^53 - 1, and anything else is read as no sequence: the payload "
@@ -1644,12 +1964,12 @@ CASES = [
     },
     {
         "name": "protocol-2-refused",
-        "level": "should",
+        "level": "must",
         "about": "A body with \"protocol\": \"2.0\", correctly signed. A 1.x receiver MUST NOT read it as 1.x, "
                  "so nothing is stored, and SHOULD answer 400 so the user sees the failure.",
         "secret": SECRET,
         "requests": [{"body": PROTOCOL_2, "signature": sign(SECRET, PROTOCOL_2),
-                      "expect": {"status": 400, "signature": "valid"}}],
+                      "expect": {"status": 400, "status_level": "should", "signature": "valid"}}],
         "state": state(),
     },
     {
@@ -1755,39 +2075,39 @@ CASES = [
     },
     {
         "name": "body-not-utf8",
-        "level": "should",
+        "level": "must",
         "since": "1.2.0",
         "about": "A correctly signed body with a byte that is not UTF-8: the exercise title in Latin-1. It is in "
                  "body_base64, since such bytes cannot be a JSON string. A receiver MUST NOT store anything "
                  "from it, also not with the byte replaced, and SHOULD answer 400.",
         "secret": SECRET,
-        "requests": [invalid(NOT_UTF8, 400)],
+        "requests": [invalid(NOT_UTF8, 400, "should")],
         "state": state(),
     },
     {
         "name": "body-nan-or-infinity",
-        "level": "should",
+        "level": "must",
         "since": "1.2.0",
         "about": "Three correctly signed bodies with NaN, Infinity and -Infinity where a number belongs. They "
                  "are not JSON (RFC 8259), though some parsers take them: a receiver MUST NOT store anything "
                  "from them and SHOULD answer 400.",
         "secret": SECRET,
-        "requests": [invalid(body, 400) for body in NOT_A_NUMBER],
+        "requests": [invalid(body, 400, "should") for body in NOT_A_NUMBER],
         "state": state(),
     },
     {
         "name": "body-cut-off",
-        "level": "should",
+        "level": "must",
         "since": "1.2.0",
         "about": "A correctly signed body that stops halfway, so it is not JSON: nothing is stored, and a "
                  "receiver SHOULD answer 400.",
         "secret": SECRET,
-        "requests": [invalid(CUT_OFF, 400)],
+        "requests": [invalid(CUT_OFF, 400, "should")],
         "state": state(),
     },
     {
         "name": "body-lone-surrogate",
-        "level": "should",
+        "level": "must",
         "since": "1.3.0",
         "about": "Four correctly signed bodies with half a surrogate pair written as an escape: the first half "
                  "alone in a value (\"\\ud83c\"), the second half alone, the two halves the wrong way round, "
@@ -1795,7 +2115,7 @@ CASES = [
                  "cannot be written as UTF-8, so they cannot be stored. A receiver MUST NOT store anything from "
                  "them, MUST answer every one, and SHOULD answer 400.",
         "secret": SECRET,
-        "requests": [invalid(body, 400) for body in LONE_SURROGATES],
+        "requests": [invalid(body, 400, "should") for body in LONE_SURROGATES],
         "state": state(),
     },
     {
@@ -1812,14 +2132,14 @@ CASES = [
     },
     {
         "name": "body-number-beyond-a-double",
-        "level": "should",
+        "level": "must",
         "since": "1.3.0",
         "about": "Three correctly signed bodies with a number that no finite IEEE 754 double holds: 1e400, "
                  "-1e400 and a 1 followed by 400 zeros. A parser reads them as infinity, as null, or exactly, "
                  "and no two receivers then hold the same. A receiver MUST NOT store anything from them and "
                  "SHOULD answer 400.",
         "secret": SECRET,
-        "requests": [invalid(body, 400) for body in BEYOND_A_DOUBLE],
+        "requests": [invalid(body, 400, "should") for body in BEYOND_A_DOUBLE],
         "state": state(),
     },
     {
@@ -1836,17 +2156,34 @@ CASES = [
     },
     {
         "name": "nesting-65-levels",
-        "level": "should",
+        "level": "must",
         "since": "1.3.0",
         "about": "The same sync with a 65th level, once as arrays and once as objects. A receiver MUST NOT "
                  "store anything from a body nested deeper than 64 levels, MUST answer it, and SHOULD answer "
                  "400: a parser, or the code that walks what it parsed, runs out of stack on a body like this "
                  "with ten thousand levels.",
         "secret": SECRET,
-        "requests": [invalid(body, 400) for body in TOO_DEEP],
+        "requests": [invalid(body, 400, "should") for body in TOO_DEEP],
+        "state": state(),
+    },
+    {
+        "name": "body-name-twice",
+        "level": "must",
+        "since": "1.4.0",
+        "about": "Four correctly signed bodies in which one object has the same name twice: sequence at the "
+                 "top, count inside a record, source once as it is and once written with an escape "
+                 "(\"\\u0073ource\"), and a name in an object two levels down that a receiver does not read. The "
+                 "grammar of JSON lets them through, and one parser keeps the first of the two where another "
+                 "keeps the last, so two programs that check the same signature read two payloads. A receiver "
+                 "MUST NOT store anything from them, and SHOULD answer 400.",
+        "secret": SECRET,
+        "requests": [invalid(body, 400, "should") for body in NAME_TWICE],
         "state": state(),
     },
 ]
+
+
+CASES = [with_clocks(case) for case in CASES]
 
 
 # ------------------------------------------------------------------ sender cases
@@ -1914,6 +2251,9 @@ SENDER_CASES = [
          "variability on a bucket.", OTHER_SYNC_HRV_BUCKETS, content_type=IOS_TYPE, since="1.3.0"),
     sent("another-sender-exercise", "A run from a sender with a source of its own, with a canonical name as its "
          "type.", OTHER_SYNC_RUN, content_type=IOS_TYPE, since="1.3.0"),
+    sent("another-sender-exercise-core-training", "core_training, a canonical name of its own from specification 1.4: "
+         "it is not calisthenics.", other_sync(daily_totals=[OTHER_DAY], exercise=[{**OTHER_RUN, "type": "core_training"}]),
+         content_type=IOS_TYPE, since="1.4.0"),
     sent("another-sender-exercise-other-workout", "An activity no canonical name fits: other_workout, and what the "
          "sender knows more under a key it controls.", OTHER_SYNC_RUN_OTHER, content_type=IOS_TYPE, since="1.3.0"),
     sent("nesting-32-levels", "Arrays 31 deep inside the body's object: level 32, the deepest a sender nests.",
@@ -1997,6 +2337,12 @@ SENDER_CASES = [
          warned=("absent",)),
     sent("deletion-without-type", "A deleted_records entry without type.",
          changed(DELETION_2103, deleted_records=[{"uuid": HR_DELETED_RECORD}]), ("deletions",)),
+    sent("name-twice", "sequence twice in the body's object. One parser keeps the first and another the last, so "
+         "a sender never writes one name twice in one object.", NAME_TWICE[0], ("names",), since="1.4.0"),
+    sent("name-twice-in-a-record", "count twice inside a steps record.", NAME_TWICE[1], ("names",), since="1.4.0"),
+    sent("name-twice-with-an-escape", "app_version twice with one value, the second time written with an escape: "
+         "the names are compared as they read, and the same value twice is still a name twice.",
+         with_field(STEPS_SYNC, f'"\\u0061pp_version":"{ANDROID_VERSION}"'), ("names",), since="1.4.0"),
     sent("content-type-text", "Content-Type text/plain.", SYNC_1842, ("content-type",), content_type="text/plain"),
     sent("count-as-text", "A steps count as a string. Only the schema catches it, so this case needs "
          "jsonschema.", changed(STEPS_SYNC, steps=[{**STEPS, "count": "412"}]), ("schema",)),
@@ -2023,8 +2369,8 @@ def levels(text: str) -> int:
 
 def answered(body: bytes) -> int:
     """The status a receiver gives a correctly signed body: 200 when it is a JSON object of protocol 1.x
-    as R29 and R39 read it, else 400. The two choices the specification leaves open are made as the
-    reference receivers make them: one byte order mark is skipped, and JSON that is not an object
+    as R29, R39 and R42 read it, else 400. The two choices the specification leaves open are made as
+    the reference receivers make them: one byte order mark is skipped, and JSON that is not an object
     gets 400. Written apart from the receivers, so that it checks them."""
     def refuse(text: str) -> float:
         raise ValueError(text)
@@ -2032,11 +2378,15 @@ def answered(body: bytes) -> int:
     def finite(text: str) -> float:
         return float(text) if math.isfinite(float(text)) else refuse(text)
 
+    def once(members: list[tuple[str, object]]) -> dict:
+        names = [name for name, _ in members]
+        return dict(members) if len(set(names)) == len(names) else refuse("a name twice in one object")
+
     try:
         text = body.decode("utf-8").removeprefix("\ufeff")
         if levels(text) > 64:
             return 400
-        payload = json.loads(text, parse_constant=refuse, parse_float=finite, parse_int=finite)
+        payload = json.loads(text, parse_constant=refuse, parse_float=finite, parse_int=finite, object_pairs_hook=once)
         json.dumps(payload, ensure_ascii=False).encode("utf-8")
     except ValueError:
         return 400
@@ -2131,6 +2481,23 @@ def malformed() -> list[tuple[str, str | bytes]]:
     out += [("an empty object, with JSON's own white space around it", "\r\n\t {} \n"),
             ("the same name twice in one object", '{"sequence":1,"sequence":2,' + base[1:]),
             ("the same record type twice", base[:-1] + ',"steps":[]}')]
+    # One name twice in one object (R42), at every depth, and names that only look alike, which are two names.
+    out += [("the same name twice in a record", base.replace('"kcal":612.4', '"kcal":612.4,"kcal":1.0')),
+            ("the same name twice, with the same value", field('"a":1,"a":1')),
+            ("the same name three times", field('"a":1,"b":2,"a":3,"a":4')),
+            ("the same name twice, once written with an escape", field('"\\u0073teps":[]')),
+            ("the same name twice, both written with an escape, in upper and lower case hex", field('"\\u00e9":1,"\\u00E9":2')),
+            ("the same name twice in an object the receiver does not read", field('"x":{"a":{"b":1,"b":2}}')),
+            ("the same name twice in an object inside an array", field('"x":[1,{"a":1,"a":2}]')),
+            ("the same name twice at level 64", field('"deep":' + nested(62, inner='{"a":1,"a":2}'))),
+            ("the empty name twice", field('"x":{"":1,"":2}')),
+            ("__proto__ twice", field('"x":{"__proto__":1,"__proto__":2}')),
+            ("a name in two objects of one array, which is once in each", field('"x":[{"a":1},{"a":2}]')),
+            ("a name in an object and in the object inside it", field('"x":{"a":{"a":1}}')),
+            ("two names that differ in case", field('"x":{"a":1,"A":2}')),
+            ("two names that look the same, é as one character and as e with an accent", field('"x":{"\u00e9":1,"e\u0301":2}')),
+            ("a name that is also a value in the same object", field('"x":{"a":"a","b":"a"}')),
+            ("a string that holds what looks like a second name", field('"x":{"a":"\\",\\"a\\":1"}'))]
     for what, data in [("two byte order marks", b"\xef\xbb\xbf\xef\xbb\xbf" + base.encode()),
                        ("UTF-16", base.encode("utf-16")), ("UTF-16 without a byte order mark", base.encode("utf-16-le")),
                        ("an overlong UTF-8 sequence", field('"a":"\x00"').encode().replace(b"\x00", b"\xc0\x80")),
@@ -2256,11 +2623,12 @@ def build_malformed() -> str:
         "version": MALFORMED_VERSION,
         "spec": SPEC_VERSION,
         "about": "Correctly signed bodies that no conforming sender writes, built by vectors/generate.py: not "
-                 "JSON, numbers that fit no double, half surrogate pairs, deep nesting, and payloads with every "
+                 "JSON, numbers that fit no double, half surrogate pairs, deep nesting, a name twice in one "
+                 "object, and payloads with every "
                  "field left out or replaced by what does not belong there. Posted in order to one receiver, "
                  "every request gets an HTTP status and the receiver keeps running (R39). status is what the "
-                 "reference receivers answer: 200, or 400 where R29, R39 or R16 say so, with a byte order mark "
-                 "skipped and JSON that is not an object refused. See vectors/README.md.",
+                 "reference receivers answer: 200, or 400 where R29, R39, R42 or R16 say so, with a byte order "
+                 "mark skipped and JSON that is not an object refused. See vectors/README.md.",
         "secret": SECRET,
         "requests": requests,
     })

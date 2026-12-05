@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""A minimal Life Dashboard Protocol receiver. Python 3.11 or newer, standard library only.
+"""A minimal Life Dashboard Protocol receiver. Python 3.9 or newer, standard library only.
 
     export LIFE_DASHBOARD_SECRET=...   # or --secret, which other users on the machine can see in ps
     python3 receiver.py [--host 0.0.0.0] [--port 8765] [--db life-dashboard.db]
 
 It verifies X-Signature over the raw body, answers 401 when it does not match, refuses a body that
-is not JSON or of another major version with 400, answers a test ping without storing anything,
-and keeps the rest in SQLite: records by type and uuid, days (daily_totals, screen_time,
-activity_rings) by key and date, buckets by type and window, and deletions. sequence settles what
-a late payload may change within one install, the payload's timestamp across installs. One phone
-per receiver: sequence counts per install. Every body gets an answer, whatever is in it.
+is not JSON, that has a name twice in one object or that is of another major version with 400,
+answers a test ping without storing anything, and keeps the rest in SQLite: records by type and
+uuid, days (daily_totals, screen_time, activity_rings) by key and date, buckets by type and
+window, and deletions. sequence settles what a late payload may change within one install, and
+across installs the effective time does: the payload's timestamp, or the moment it arrived when
+the timestamp lies after that (R41). One install per receiver: sequence counts per install. Every
+body gets an answer, whatever is in it.
 """
 
 from __future__ import annotations
@@ -41,37 +43,45 @@ HEAD_SECONDS = 10  # the request line and the headers
 BODY_SECONDS = 60  # the whole body
 READ_SECONDS = 10  # one read: the apps give up after 10 seconds without progress too
 KEY = re.compile(r"[a-z_][a-z0-9_]{0,63}")  # a payload key that goes into the log as it is
+AHEAD = 10 * 60 * 1_000_000_000  # a timestamp this many nanoseconds after this receiver's clock is logged (R41)
+ALTERNATING = 24 * 3600 * 1_000_000_000  # two new installs within this many nanoseconds: two installs on one address
+SECOND = 1_000_000_000  # this receiver's clock reads less than this much earlier than before: the same moment, not a clock set back
+CLOCK_HEADER = "X-Test-Clock"  # with --test-clock only: this receiver's clock for one request, for the vectors
 
-# seq and built are the sequence and the timestamp of the payload a row came from, sender its source.
-# seq is NULL when the payload had none or came from an earlier install.
+# seq is the sequence of the payload a row came from, built its effective time (R41) and sender its
+# source. seq is NULL when the payload had none or came from an earlier install.
 # built is a whole number of nanoseconds, kept as text: SQLite's integers stop in the year 2262.
-# highest is the highest sequence of the current install with the timestamp of that payload, and
-# began the timestamp of the payload that showed the install was a new one.
+# highest is the highest sequence of the current install, seen this receiver's clock when the
+# payload that carried it arrived, and began the effective time of the payload that showed the
+# install was a new one. clock holds when the last payload arrived. All nanoseconds as text too.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS records (type TEXT, uuid TEXT, seq INTEGER, data TEXT, sender TEXT, built TEXT, PRIMARY KEY (type, uuid));
 CREATE TABLE IF NOT EXISTS days (key TEXT, date TEXT, seq INTEGER, data TEXT, sender TEXT, built TEXT, PRIMARY KEY (key, date));
 CREATE TABLE IF NOT EXISTS deleted (type TEXT, uuid TEXT, seq INTEGER, built TEXT, PRIMARY KEY (type, uuid));
-CREATE TABLE IF NOT EXISTS buckets (type TEXT, start TEXT, data TEXT, sender TEXT, PRIMARY KEY (type, start));
+CREATE TABLE IF NOT EXISTS buckets (type TEXT, start TEXT, data TEXT, sender TEXT, seq INTEGER, built TEXT, PRIMARY KEY (type, start));
 CREATE TABLE IF NOT EXISTS applied (body TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS highest (seq INTEGER, built TEXT, began TEXT);
+CREATE TABLE IF NOT EXISTS highest (seq INTEGER, built TEXT, began TEXT, seen TEXT);
+CREATE TABLE IF NOT EXISTS clock (arrived TEXT);
 """
 # What a database made by an earlier version of this file lacks. Each fails on a database that has it already.
 ADDED = ("ALTER TABLE records ADD COLUMN sender TEXT", "ALTER TABLE days ADD COLUMN sender TEXT",
          "ALTER TABLE buckets ADD COLUMN sender TEXT", "ALTER TABLE records ADD COLUMN built TEXT",
          "ALTER TABLE days ADD COLUMN built TEXT", "ALTER TABLE deleted ADD COLUMN built TEXT",
-         "ALTER TABLE highest ADD COLUMN built TEXT", "ALTER TABLE highest ADD COLUMN began TEXT")
+         "ALTER TABLE highest ADD COLUMN built TEXT", "ALTER TABLE highest ADD COLUMN began TEXT",
+         "ALTER TABLE buckets ADD COLUMN seq INTEGER", "ALTER TABLE buckets ADD COLUMN built TEXT",
+         "ALTER TABLE highest ADD COLUMN seen TEXT")
 
 
 class Origin(NamedTuple):
-    """The payload a record, a day or a deletion came from."""
+    """The payload a record, a day, a bucket or a deletion came from."""
     seq: int | None  # sequence: orders the payloads of one install
-    at: int | None  # timestamp: when it was built, in nanoseconds
+    at: int | None  # the effective time in nanoseconds: its timestamp, or the moment it arrived when that is earlier (R41)
     source: str | None  # the top-level source: which sender built it
-    earlier: bool = False  # of an earlier install: it has no sequence any more, and its timestamp orders it (R38)
+    earlier: bool = False  # of an earlier install: it has no sequence any more, and its effective time orders it (R38)
 
     @property
     def built(self) -> str | None:
-        """The timestamp as the database keeps it."""
+        """The effective time as the database keeps it."""
         return None if self.at is None else str(self.at)
 
 
@@ -82,7 +92,8 @@ def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
 
 
 # All of a JSON text that is not a bracket: a string, with its escapes, and what lies between two brackets.
-NOT_A_BRACKET = re.compile(r'''"(?:[^"\\]|\\.)*+"?|[^][{}"]+''', re.DOTALL)
+# The string is written so that every character has one way to match: no backtracking on a long one.
+NOT_A_BRACKET = re.compile(r'''"[^"\\]*(?:\\.[^"\\]*)*"?|[^][{}"]+''', re.DOTALL)
 
 
 def depth(text: str) -> int:
@@ -100,12 +111,19 @@ def depth(text: str) -> int:
 
 def parse(body: bytes) -> object:
     """The body as JSON (RFC 8259), or None when it is not, so that every receiver reads the same bytes
-    the same way (R29, R39). UTF-8 only. A BOM in front is skipped: a sender must not write one, and
-    reading past it loses nothing. Python's parser takes more than JSON has unless told otherwise:
+    the same way (R29, R39, R42). UTF-8 only. A BOM in front is skipped: a sender must not write one,
+    and reading past it loses nothing. Python's parser takes more than JSON has unless told otherwise:
     NaN and Infinity, a number too large for a double (1e400), and half a surrogate pair in a string
-    ("\\ud800"), which is not text that can be stored. Nesting stops at MAX_DEPTH."""
+    ("\\ud800"), which is not text that can be stored. It also keeps the last of two members with one
+    name where another parser keeps the first, so a name twice in one object is refused, at every
+    depth. Nesting stops at MAX_DEPTH."""
     def not_json(text: str) -> None:
         raise ValueError(text)
+
+    def unique(members: list) -> dict:
+        # The names as they read after their escapes: "a" and "\\u0061" are one name.
+        value = dict(members)
+        return value if len(value) == len(members) else not_json("a name twice in one object")
 
     def finite(text: str) -> float:
         value = float(text)
@@ -120,7 +138,7 @@ def parse(body: bytes) -> object:
         text = body.decode("utf-8").removeprefix("\ufeff")
         if depth(text) > MAX_DEPTH:
             return None
-        payload = json.loads(text, parse_constant=not_json, parse_float=finite, parse_int=whole)
+        payload = json.loads(text, parse_constant=not_json, parse_float=finite, parse_int=whole, object_pairs_hook=unique)
         json.dumps(payload, ensure_ascii=False).encode("utf-8")  # fails on half a surrogate pair, in a name or a value
     except ValueError:
         return None
@@ -157,11 +175,26 @@ def combine(old: dict, new: dict) -> dict:
 
 def newer(seq: int | None, built: str | None, origin: Origin) -> bool:
     """Whether what a payload carries may replace what is stored with seq and built. Against a payload
-    of an earlier install the stored one stays only when it came from a payload built later (R38).
-    Otherwise sequence decides, and without one on either side nothing is known to be older (R31)."""
+    of an earlier install the effective time decides (R38, R41): the stored one stays when it came
+    from a payload with a later one, and at the same instant when the current install stored it,
+    which a seq shows. Otherwise sequence decides, whatever the phone's clock said, and without one
+    on either side nothing is known to be older (R31)."""
     if origin.earlier:
-        return built is None or origin.at >= int(built)
+        return built is None or origin.at > int(built) or (origin.at == int(built) and seq is None)
     return seq is None or origin.seq is None or origin.seq >= seq
+
+
+def deleted_later(seq: int | None, built: str | None, origin: Origin) -> bool:
+    """Whether a tombstone with seq and built is newer than a payload. Within one install sequence
+    decides and the clock says nothing: a record written again by a later payload comes back, also
+    when the phone's clock was set back in between. Across installs, or without a sequence on
+    either side, the effective time decides (R25, R41); at the same instant the record is stored
+    again, unless the current install deleted it and the payload is of an earlier one."""
+    if seq is not None and origin.seq is not None:
+        return seq > origin.seq
+    if built is None or origin.at is None:
+        return False
+    return int(built) > origin.at or (int(built) == origin.at and seq is not None and origin.earlier)
 
 
 # The one form of a time in the protocol: RFC 3339 with an upper case T, Z or an offset, and a
@@ -216,19 +249,30 @@ class Store:
             with contextlib.suppress(sqlite3.OperationalError), self.db:  # a database of this version has no at
                 for row, at in self.db.execute(f"SELECT rowid, at FROM {table} WHERE built IS NULL AND at IS NOT NULL").fetchall():
                     self.db.execute(f"UPDATE {table} SET built = ? WHERE rowid = ?", (str(round(at * 1_000_000) * 1000), row))
+        # Up to version 1.3 the highest sequence went with the timestamp of its payload, not with the
+        # moment it arrived. The timestamp is the closest there is to that moment.
+        with self.db:
+            self.db.execute("UPDATE highest SET seen = built WHERE seen IS NULL")
         self.lock = threading.Lock()
 
-    def apply(self, payload: dict, body: bytes) -> None:
-        """Stores what a payload carries; body is the bytes it arrived as. A heartbeat needs no case of its
-        own: it carries a writeback block and nothing to store. A payload that has deletions or records
-        next to that block is not one, and is applied like any other."""
-        source = payload.get("source")
-        origin = Origin(sequence(payload.get("sequence")), instant(payload.get("timestamp")),
-                        source if isinstance(source, str) else None)
+    def apply(self, payload: dict, body: bytes, now: int | None = None) -> list[str]:
+        """Stores what a payload carries; body is the bytes it arrived as, and now this receiver's clock
+        when it arrived, in nanoseconds. A heartbeat needs no case of its own: it carries a writeback
+        block and nothing to store. A payload that has deletions or records next to that block is not
+        one, and is applied like any other. Returns what there is to tell whoever runs this receiver."""
+        source, built, notes = payload.get("source"), instant(payload.get("timestamp")), []
         stored: set[tuple[str, str]] = set()  # what this payload stored, so its own records never replace each other
         buckets: list[tuple[str, dict]] = []
         with self.lock, self.db:
-            origin = self._install(origin)
+            now = self._arrival(time.time_ns() if now is None else now)
+            if built is not None and built - now > AHEAD:
+                notes.append(f"timestamp {payload['timestamp']} is more than 10 minutes ahead of this receiver's clock: "
+                             "the payload is ordered by the moment it arrived (R41). Check the clock of the phone, and of this receiver")
+            # The effective time (R41). A timestamp in the future would otherwise outrank everything
+            # that arrives until that day comes: no later total, edit or deletion would apply.
+            origin = Origin(sequence(payload.get("sequence")), None if built is None else min(built, now),
+                            source if isinstance(source, str) else None)
+            origin = self._install(origin, now, notes)
             # Deletions first, so a record in the same payload that replaces a deleted one stays.
             deletions = payload.get("deleted_records")
             for item in deletions if isinstance(deletions, list) else []:
@@ -255,46 +299,73 @@ class Store:
                                            (hashlib.sha256(body).hexdigest(),)).rowcount:
                 for key, item in buckets:
                     self._bucket(key, item, origin)
+        return notes
 
-    def _install(self, origin: Origin) -> Origin:
+    def _arrival(self, clock: int) -> int:
+        """When a payload arrived: this receiver's clock, and of two payloads the later one arrived
+        later (R41). A clock that gives the same reading twice, or one a little earlier, is taken a
+        step past the previous arrival: a payload that arrives after the one that began an install
+        is then later than that start, however coarse the clock. A reading a second or more earlier
+        is a clock that was set back: it is believed, since holding on to a moment that is still to
+        come would order every payload by it until that moment came."""
+        last = self.db.execute("SELECT arrived FROM clock").fetchone()
+        if last is not None and 0 <= int(last[0]) - clock < SECOND:
+            clock = int(last[0]) + 1
+        self.db.execute("DELETE FROM clock")
+        self.db.execute("INSERT INTO clock (arrived) VALUES (?)", (str(clock),))
+        return clock
+
+    def _install(self, origin: Origin, now: int, notes: list[str]) -> Origin:
         """Which install a payload is of, and with that whether its sequence still says anything.
         sequence starts again at 1 after a reinstall. A payload with a lower sequence than the highest
-        applied but a later timestamp comes from a new install (R19): forget the stored sequence
-        numbers, and remember its timestamp as the start of the install. A late payload keeps the
-        timestamp it was built with, so it never looks new. A payload with a sequence that was built
-        before that start is of an earlier install (R38): its sequence compares with nothing and does
-        not count as the highest, and its timestamp decides what it may replace."""
+        applied, and an effective time after the moment that highest one arrived, comes from a new
+        install (R19): forget the stored sequence numbers, and remember its effective time as the
+        start of the install. A late payload of this install was built before the highest one, so
+        before that one arrived, whatever the phone's clock said when either was built: it never
+        looks new, also not after the clock was set back. A payload with a sequence whose effective
+        time is not after that start is of an earlier install (R38): its sequence compares with
+        nothing and does not count as the highest, and its effective time decides what it may replace."""
         seq, at = origin.seq, origin.at
         if seq is None or at is None:
             return origin
-        highest, built, began = self.db.execute("SELECT seq, built, began FROM highest").fetchone() or (None, None, None)
-        if began is not None and at < int(began):
+        highest, seen, began = self.db.execute("SELECT seq, seen, began FROM highest").fetchone() or (None, None, None)
+        seen, began = None if seen is None else int(seen), None if began is None else int(began)
+        if (seen is not None and seen > now) or (began is not None and began > now):
+            # This receiver's own clock was set back. Nothing arrived, and no install began, later
+            # than now: a moment that is still to come would keep every new install from being
+            # recognised, and every payload of this one from counting as its own, until it came.
+            seen, began = None if seen is None else min(seen, now), None if began is None else min(began, now)
+            self.db.execute("UPDATE highest SET seen = ?, began = ?", (None if seen is None else str(seen),
+                                                                       None if began is None else str(began)))
+        if began is not None and at <= began:
             return origin._replace(seq=None, earlier=True)
         if highest is not None and seq < highest:
-            if built is None or at <= int(built):
+            if seen is None or at <= seen:
                 return origin  # a late payload of this install
-            for table in ("records", "days", "deleted"):
+            for table in ("records", "days", "deleted", "buckets"):
                 self.db.execute(f"UPDATE {table} SET seq = NULL")
+            if began is not None and at - began < ALTERNATING:
+                notes.append("sequence started again twice within a day: two installs seem to send to this address, and "
+                             "each new payload of one replaces the days of the other. Give each install an address of its own (R32, R43)")
             began = at
         self.db.execute("DELETE FROM highest")
-        self.db.execute("INSERT INTO highest (seq, built, began) VALUES (?, ?, ?)", (seq, str(at), None if began is None else str(began)))
+        self.db.execute("INSERT INTO highest (seq, seen, began) VALUES (?, ?, ?)", (seq, str(now), None if began is None else str(began)))
         return origin
 
     def _deleted_later(self, kind: str, uuid: object, origin: Origin) -> bool:
-        """Deleted by a newer payload than this one: it stays deleted. Newer by sequence, or built later:
-        the sequence of another install says nothing here, and a replayed payload of an old install
-        must not bring a record back. A payload built after the deletion restores it."""
+        """Deleted by a newer payload than this one: it stays deleted. Newer by sequence within one
+        install, by effective time otherwise: the sequence of another install says nothing here, and a
+        replayed payload of an old install must not bring a record back."""
         if not isinstance(uuid, str):
             return False
         ids = (uuid, uuid.split("#", 1)[0])  # a sample <record id>#<ms> goes with its record
         gone = self.db.execute("SELECT seq, built FROM deleted WHERE type = ? AND uuid IN (?, ?)", (kind, *ids)).fetchall()
-        return any((seq is not None and origin.seq is not None and seq > origin.seq)
-                   or (built is not None and origin.at is not None and int(built) > origin.at) for seq, built in gone)
+        return any(deleted_later(seq, built, origin) for seq, built in gone)
 
     def _delete(self, kind: str, uuid: str, origin: Origin) -> None:
         seq = origin.seq
         if not self._deleted_later(kind, uuid, origin):  # an older deletion does not weaken a newer one
-            # The tombstone keeps the timestamp next to the sequence: it is what still orders it after a reinstall.
+            # The tombstone keeps the effective time next to the sequence: it is what still orders it after a reinstall.
             self.db.execute("INSERT OR REPLACE INTO deleted (type, uuid, seq, built) VALUES (?, ?, ?, ?)",
                             (kind, uuid, seq, origin.built))
         # A heart rate deletion names the record; its samples are stored as <uuid>#<ms>.
@@ -333,13 +404,26 @@ class Store:
                         (key, day["date"], origin.seq, json.dumps(day), origin.source, origin.built))
 
     def _bucket(self, kind: str, bucket: dict, origin: Origin) -> None:
-        """A window that comes again replaces the stored one when it says complete, and adds to it otherwise."""
+        """A window that comes again replaces the stored one when it says complete, and adds to it
+        otherwise (R33). A whole window is a version like a record or a day: it does not replace one
+        that came from a newer payload (R17, R38). A part is added, also from a late payload of this
+        install, which no other payload repeats; not from a payload of an earlier install when the
+        window came from a payload with a later effective time, which was built later and covers it.
+        The window keeps the sequence and the effective time of the newest payload that went into it."""
         key = (kind, bucket["bucket_start"])
-        stored = self.db.execute("SELECT data FROM buckets WHERE type = ? AND start = ?", key).fetchone()
-        if stored is not None and bucket.get("complete") is not True:
-            bucket = combine(json.loads(stored[0]), bucket)
-        self.db.execute("INSERT OR REPLACE INTO buckets (type, start, data, sender) VALUES (?, ?, ?, ?)",
-                        (*key, json.dumps(bucket), origin.source))
+        stored = self.db.execute("SELECT seq, built, data FROM buckets WHERE type = ? AND start = ?", key).fetchone()
+        whole = bucket.get("complete") is True
+        seq, built = origin.seq, origin.built
+        if stored is not None:
+            late = not newer(stored[0], stored[1], origin)
+            if late and (whole or origin.earlier):
+                return
+            if not whole:
+                bucket = combine(json.loads(stored[2]), bucket)
+                if late:
+                    seq, built = stored[0], stored[1]
+        self.db.execute("INSERT OR REPLACE INTO buckets (type, start, data, sender, seq, built) VALUES (?, ?, ?, ?, ?, ?)",
+                        (*key, json.dumps(bucket), origin.source, seq, built))
 
     def _record(self, kind: str, record: dict, origin: Origin, fresh: set) -> None:
         uuid, seq = record["uuid"], origin.seq
@@ -477,17 +561,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "invalid signature"})
         payload = parse(body)
         if not isinstance(payload, dict):
-            return self._reply(400, {"error": "not a JSON object"})
+            return self._reply(400, {"error": "not a JSON object as the protocol reads one"})
         protocol = payload.get("protocol")  # absent or null means 1.x; another major is not ours to read
         if protocol is not None and not (isinstance(protocol, str) and protocol.split(".")[0] == "1"):
             return self._reply(400, {"error": "unsupported protocol version"})
+        notes: list[str] = []
         if payload.get("test") is not True:  # a test ping carries no data
+            # This receiver's clock, or with --test-clock the one a vector gives for this request.
+            now = instant(self.headers.get(CLOCK_HEADER)) if self.server.test_clock else None
             try:
-                self.server.store.apply(payload, body)
+                notes = self.server.store.apply(payload, body, now)
             except Exception:  # a fault here is ours, not the sender's: the app tries a 500 again, a closed socket says nothing
                 self.server.handle_error(self.request, self.client_address)
                 return self._reply(500, {"error": "the receiver failed on this payload"})
         self._reply(200, {}, payload)
+        if self.server.log:
+            for note in notes:
+                print(f"note: {note}", flush=True)
 
     def do_GET(self) -> None:
         self._reply(200, {"receiver": "life-dashboard-protocol python reference"})
@@ -521,9 +611,9 @@ class Receiver(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = MAX_CONNECTIONS
 
-    def __init__(self, address: tuple[str, int], secret: str, store: Store, log: bool = False) -> None:
+    def __init__(self, address: tuple[str, int], secret: str, store: Store, log: bool = False, test_clock: bool = False) -> None:
         super().__init__(address, Handler)
-        self.secret, self.store, self.log = secret, store, log
+        self.secret, self.store, self.log, self.test_clock = secret, store, log, test_clock
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 
     def process_request(self, request, client_address) -> None:
@@ -543,7 +633,7 @@ class Receiver(ThreadingHTTPServer):
             self.slots.release()
 
     def handle_error(self, request, client_address) -> None:
-        if not isinstance(sys.exception(), OSError):  # a client that hangs up or stalls is not news
+        if not isinstance(sys.exc_info()[1], OSError):  # a client that hangs up or stalls is not news
             super().handle_error(request, client_address)
 
 
@@ -556,6 +646,9 @@ def main() -> None:
     parser.add_argument("--db", default="life-dashboard.db")
     parser.add_argument("--state", action="store_true",
                         help="print what the database holds as JSON, in the shape of a vector's state, and exit")
+    parser.add_argument("--test-clock", action="store_true",
+                        help=f"for vectors/check_receiver.py --clock-header {CLOCK_HEADER}: take this receiver's clock from "
+                        "that header of a request. The header is not signed: never on a receiver a phone sends to")
     args = parser.parse_args()
     if args.state:  # for vectors/check_receiver.py --state-command
         store = Store(args.db)
@@ -567,8 +660,10 @@ def main() -> None:
         parser.error("the secret must be at least 16 characters; make one with "
                      "python3 -c 'import secrets; print(secrets.token_urlsafe(32))'")
     os.umask(0o077)  # the database holds health data: readable by its owner only
-    server = Receiver((args.host, args.port), secret, Store(args.db), log=True)
+    server = Receiver((args.host, args.port), secret, Store(args.db), log=True, test_clock=args.test_clock)
     print(f"Listening on http://{args.host}:{server.server_port}/, storing in {args.db}", flush=True)
+    if args.test_clock:
+        print(f"Test clock: the clock is taken from the {CLOCK_HEADER} header of a request. Not for a receiver a phone sends to.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

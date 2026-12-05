@@ -45,13 +45,19 @@ jobs:
 
   python:
     name: Python receiver (Python ${{ matrix.python }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        # The oldest the README promises and the newest.
-        python: ["3.11", "3.15"]
+        include:
+          # The oldest the README promises, which is the python3 of macOS. setup-python has
+          # no 3.9 for the newest Ubuntu, so this one runs on the release before it.
+          - python: "3.9"
+            os: ubuntu-24.04
+          # And the newest.
+          - python: "3.15"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -99,18 +105,30 @@ jobs:
         with:
           node-version: "24"
       # Status and storage: the run that shows a receiver conforms. Its last line has to say so.
+      # With the clock of every request set, so the cases about a new install and a clock that is wrong run too.
       - name: Python receiver, every case, status and storage
+        run: >
+          python vectors/check_receiver.py --level may --clock-header X-Test-Clock
+          --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db {dir}/receiver.db --test-clock"
+          --state-command "python receivers/python/receiver.py --db {dir}/receiver.db --state"
+          | tee python.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" python.txt
+          && grep -q " 0 failed, 0 skipped" python.txt
+      - name: TypeScript receiver, every case, status and storage
+        run: >
+          python vectors/check_receiver.py --level may --clock-header X-Test-Clock
+          --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port} --store {dir}/store.json --test-clock"
+          --state-command "node receivers/typescript/receiver.ts --store {dir}/store.json --state"
+          | tee typescript.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" typescript.txt
+          && grep -q " 0 failed, 0 skipped" typescript.txt
+      # On its own clock, as a receiver that cannot take its clock from the checker is run: the cases
+      # marked needs_clock are skipped and said so, every other one passes, the MUST cases among them.
+      - name: Python receiver on its own clock, status and storage
         run: >
           python vectors/check_receiver.py --level may
           --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db {dir}/receiver.db"
           --state-command "python receivers/python/receiver.py --db {dir}/receiver.db --state"
-          | tee python.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" python.txt
-      - name: TypeScript receiver, every case, status and storage
-        run: >
-          python vectors/check_receiver.py --level may
-          --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port} --store {dir}/store.json"
-          --state-command "node receivers/typescript/receiver.ts --store {dir}/store.json --state"
-          | tee typescript.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" typescript.txt
+          | tee own-clock.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" own-clock.txt
+          && grep -q " 0 failed, 19 skipped" own-clock.txt && grep -q "^19 cases skipped for the clock" own-clock.txt
       # Status only: what a run against a URL or without a state command checks, and what it has to say about itself.
       - name: Python receiver, every case, status only
         run: >
@@ -125,6 +143,8 @@ jobs:
           python vectors/check_receiver.py http://127.0.0.1:8765/ --wait 30 --level may
       - name: Both receivers hold the same after the same requests, the malformed bodies included
         run: python .github/scripts/compare_receivers.py
+      - name: And after random histories of one address, with clocks that are wrong, the same to both
+        run: python .github/scripts/fuzz_receivers.py
       # Standard library only here: the schema check is skipped, every other check runs.
       - name: check_sender.py against the sender vectors, without jsonschema
         run: python vectors/check_sender.py --vectors
@@ -139,6 +159,18 @@ jobs:
           open("signature.txt", "w").write(request["signature"])
           EOF
           python vectors/check_sender.py --body body.json --signature "$(cat signature.txt)"
+
+  curl:
+    name: The signed curl example against the Python receiver (Python 3.9)
+    runs-on: ubuntu-24.04  # setup-python has no 3.9 for the newest Ubuntu
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      # openssl makes the signature, curl sends it, and the receiver stores the record: examples/curl, as the README shows it.
+      - run: .github/scripts/check_curl_example.sh
 
   lint:
     name: Workflows

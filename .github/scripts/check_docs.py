@@ -18,7 +18,8 @@
 4. Cases. Every case of vectors/payloads.json has a row in the table of vectors/README.md, and the
    table names no case that does not exist.
 5. Exercise types. The canonical names vectors/check_sender.py holds are the ones in the table of
-   spec/exercise-types.md, once that page has the table.
+   spec/exercise-types.md, once that page has the table. A name of the next version's text may be
+   in the checker before the table has it: the text and the code land in two pull requests.
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ from jsonschema import Draft7Validator
 
 ROOT = Path(__file__).resolve().parents[2]
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
+# Canonical exercise names of the 1.4 text that vectors/check_sender.py holds already. Take a name
+# out once the table of spec/exercise-types.md has it; the check passes either way.
+AHEAD_OF_THE_TABLE = {"core_training"}
 FENCE = re.compile(r"^(?:<!-- schema: (\w+) -->\n)?```json\n(.*?)^```", re.M | re.S)
 
 
@@ -174,10 +178,12 @@ def check_exercise_types() -> int:
     sys.modules["check_sender"] = module  # its NamedTuple looks its module up by name
     spec.loader.exec_module(module)
     held = set(module.EXERCISE_TYPES)
-    for name in sorted(listed ^ held):
+    differ = (listed ^ held) - (AHEAD_OF_THE_TABLE - listed)
+    for name in sorted(differ):
         print(f"{name}: in {'spec/exercise-types.md' if name in listed else 'vectors/check_sender.py'} only")
-    print(f"{len(listed)} canonical exercise names in spec/exercise-types.md, {len(listed ^ held)} that differ from check_sender.py.")
-    return len(listed ^ held)
+    print(f"{len(listed)} canonical exercise names in spec/exercise-types.md, {len(differ)} that differ from check_sender.py"
+          + (f"; {len(AHEAD_OF_THE_TABLE - listed)} in the checker ahead of the table." if AHEAD_OF_THE_TABLE - listed else "."))
+    return len(differ)
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ health.example.org {
 | 1, to your nodes | A payload with a valid signature that is not a test ping | `msg.payload` is the payload as an object, `msg.source` its `source`, `msg.counts` the number of records per key |
 | 2, to the HTTP Response node | Always | `200`, or `401` for a missing or wrong signature, `400` for a body that is not a JSON object as every receiver reads one or has another major `protocol`, `500` when the flow is not set up |
 
-A body gets `400` when it is not valid UTF-8, not JSON, not an object, nested deeper than 64 levels, or holds a number that fits no double (`1e400`) or half a surrogate pair in a string (`"\ud800"`). `JSON.parse` alone takes the last three, and a flow behind it would store `null` or text that cannot be written. See [Parsing the body](../../spec/transport.md#parsing-the-body).
+A body gets `400` when it is not valid UTF-8, not JSON, not an object, nested deeper than 64 levels, or holds a number that fits no double (`1e400`), half a surrogate pair in a string (`"\ud800"`) or the same name twice in one object. `JSON.parse` alone takes the last four, and a flow behind it would store `null`, text that cannot be written, or another value than the next program reads. See [Parsing the body](../../spec/transport.md#parsing-the-body).
 
 The Function node loads Node's own `crypto` module on its **Setup** tab. That needs `functionExternalModules`, which is on in Node-RED's default settings file.
 

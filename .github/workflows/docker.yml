@@ -45,13 +45,15 @@ jobs:
       # the checker's SIGTERM to Python, which ignores it as the first process of a container.
       # Status and storage: the database is in the directory the checker makes for each case, and a
       # second container reads it with --state. Both run as the runner's user, which owns that directory.
+      # --test-clock is for this run only: it lets the checker set the clock of every request.
       - name: Every case of the vectors against the container, status and storage
         shell: bash
         run: >
-          python3 vectors/check_receiver.py --level may
-          --start "docker run --rm --init --network host --user $(id -u) -v {dir}:/data -e LIFE_DASHBOARD_SECRET receiver:test --host 127.0.0.1 --port {port}"
+          python3 vectors/check_receiver.py --level may --clock-header X-Test-Clock
+          --start "docker run --rm --init --network host --user $(id -u) -v {dir}:/data -e LIFE_DASHBOARD_SECRET receiver:test --host 127.0.0.1 --port {port} --test-clock"
           --state-command "docker run --rm --user $(id -u) -v {dir}:/data receiver:test --state"
           | tee container.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" container.txt
+          && grep -q " 0 failed, 0 skipped" container.txt
       - name: It stops on docker stop, and does not run as root
         run: |
           docker run -d --name receiver -e LIFE_DASHBOARD_SECRET=q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM receiver:test

@@ -29,7 +29,7 @@ The last node, **Verified payload: your nodes go after this**, gives one item pe
 |---|---|
 | `200` | A valid signature |
 | `401` | A missing or wrong signature |
-| `400` | A signed body that is not a JSON object as every receiver reads one, or has another major `protocol`: invalid UTF-8, nesting deeper than 64 levels, a number that fits no double (`1e400`), half a surrogate pair in a string (`"\ud800"`). n8n's own parser takes the last three, so the Code node checks them, see [Parsing the body](../../spec/transport.md#parsing-the-body) |
+| `400` | A signed body that is not a JSON object as every receiver reads one, or has another major `protocol`: invalid UTF-8, nesting deeper than 64 levels, a number that fits no double (`1e400`), half a surrogate pair in a string (`"\ud800"`), the same name twice in one object. n8n's own parser takes the last four, so the Code node checks them, see [Parsing the body](../../spec/transport.md#parsing-the-body) |
 | `422` | n8n's own answer to a body sent as `application/json` that is not JSON, before the workflow runs, signed or not |
 | `500` | The workflow failed, for example without a credential. The phone keeps the payload and tries again |
 

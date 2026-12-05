@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "spec": "1.3.0",
-  "about": "Correctly signed bodies that no conforming sender writes, built by vectors/generate.py: not JSON, numbers that fit no double, half surrogate pairs, deep nesting, and payloads with every field left out or replaced by what does not belong there. Posted in order to one receiver, every request gets an HTTP status and the receiver keeps running (R39). status is what the reference receivers answer: 200, or 400 where R29, R39 or R16 say so, with a byte order mark skipped and JSON that is not an object refused. See vectors/README.md.",
+  "about": "Correctly signed bodies that no conforming sender writes, built by vectors/generate.py: not JSON, numbers that fit no double, half surrogate pairs, deep nesting, a name twice in one object, and payloads with every field left out or replaced by what does not belong there. Posted in order to one receiver, every request gets an HTTP status and the receiver keeps running (R39). status is what the reference receivers answer: 200, or 400 where R29, R39, R42 or R16 say so, with a byte order mark skipped and JSON that is not an object refused. See vectors/README.md.",
   "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
   "requests": [
     {
@@ -272,12 +272,108 @@
       "about": "the same name twice in one object",
       "body": "{\"sequence\":1,\"sequence\":2,\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}]}",
       "signature": "sha256=22c37e2324d5680887f77bcbcd18fd114676e2d6f20f987dc980fc37982109e1",
-      "status": 200
+      "status": 400
     },
     {
       "about": "the same record type twice",
       "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"steps\":[]}",
       "signature": "sha256=e748997e7e9eb3fe8acf826c2bda7dfca34fc8a74c19cc1dd5822a9354743ba5",
+      "status": 400
+    },
+    {
+      "about": "the same name twice in a record",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4,\"kcal\":1.0}]}",
+      "signature": "sha256=3deeea5682d08d667a3d034d568dde30321940fd5997a2027f9d0813fca59a33",
+      "status": 400
+    },
+    {
+      "about": "the same name twice, with the same value",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"a\":1,\"a\":1}",
+      "signature": "sha256=24b104a29b06c5f72838f915ec3418448acb2af8abf947bc22538e9da302733c",
+      "status": 400
+    },
+    {
+      "about": "the same name three times",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"a\":1,\"b\":2,\"a\":3,\"a\":4}",
+      "signature": "sha256=d3fc4bbc7426b331cdf51fd92c375e75bfdca700f54c756061fd787dd12e9ed8",
+      "status": 400
+    },
+    {
+      "about": "the same name twice, once written with an escape",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"\\u0073teps\":[]}",
+      "signature": "sha256=94872fc1e4601a70177bcd918ca4142161d2a69642a94c2689aa8faf7e1a1915",
+      "status": 400
+    },
+    {
+      "about": "the same name twice, both written with an escape, in upper and lower case hex",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"\\u00e9\":1,\"\\u00E9\":2}",
+      "signature": "sha256=9a1a1bfd016be30368cc763c811b2228be4228ab21be01aeb421b9cdcc232dab",
+      "status": 400
+    },
+    {
+      "about": "the same name twice in an object the receiver does not read",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"a\":{\"b\":1,\"b\":2}}}",
+      "signature": "sha256=854f56877ef924c52fd9b9e168eb8b7978f33a6d9a057aeb12f6ae187063d772",
+      "status": 400
+    },
+    {
+      "about": "the same name twice in an object inside an array",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":[1,{\"a\":1,\"a\":2}]}",
+      "signature": "sha256=b6a97907a2b05f5efee4027aff363d860d4d23aecd665e94d258253bdd94542c",
+      "status": 400
+    },
+    {
+      "about": "the same name twice at level 64",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"deep\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"a\":1,\"a\":2}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "signature": "sha256=3ffe767a565bf8050c0ffd91b31008826aa0dc3074fad5ec608cf00bff80c182",
+      "status": 400
+    },
+    {
+      "about": "the empty name twice",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"\":1,\"\":2}}",
+      "signature": "sha256=533859c112d3137c5a6784482a537d9f8fbd15632bb08a4891cc5931fdbab9ff",
+      "status": 400
+    },
+    {
+      "about": "__proto__ twice",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"__proto__\":1,\"__proto__\":2}}",
+      "signature": "sha256=055898bf46be7967fc8e912ad83618dacb2ac578134e01ce2456514b66c8ccd6",
+      "status": 400
+    },
+    {
+      "about": "a name in two objects of one array, which is once in each",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":[{\"a\":1},{\"a\":2}]}",
+      "signature": "sha256=94ff98d3fd5ea54ffcfea3fd63ffe9888c1253fe0467c15d80ec3ffd7f2739fb",
+      "status": 200
+    },
+    {
+      "about": "a name in an object and in the object inside it",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"a\":{\"a\":1}}}",
+      "signature": "sha256=e34f3f0a57beb13aa50e83ab09461160e7fbc21b22f222b5530147f32cd95e1f",
+      "status": 200
+    },
+    {
+      "about": "two names that differ in case",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"a\":1,\"A\":2}}",
+      "signature": "sha256=93b535ed8b1221a8ce56ca9d8b1a70e64c4bda7cfe3e0da0fe9b4dbc4aa8004c",
+      "status": 200
+    },
+    {
+      "about": "two names that look the same, é as one character and as e with an accent",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"é\":1,\"é\":2}}",
+      "signature": "sha256=484e4a1dab634b4bf727e926a8a4088c2612d1bc72f67bfd4980da88943f7136",
+      "status": 200
+    },
+    {
+      "about": "a name that is also a value in the same object",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"a\":\"a\",\"b\":\"a\"}}",
+      "signature": "sha256=924bc270f8a060a822acf1537f73e1ed3ff0a608c411d5165cfc767f3093a63f",
+      "status": 200
+    },
+    {
+      "about": "a string that holds what looks like a second name",
+      "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-20\",\"steps\":1204,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\"}],\"exercise\":[{\"type\":\"56\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"kcal\":612.4}],\"x\":{\"a\":\"\\\",\\\"a\\\":1\"}}",
+      "signature": "sha256=dba5897acb7bf12ed5ed8135ecd262d450715b4d8534be772bf955c3969a992a",
       "status": 200
     },
     {

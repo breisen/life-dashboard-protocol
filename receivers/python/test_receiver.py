@@ -34,8 +34,9 @@ MALFORMED = json.loads((VECTORS_DIR / "malformed.json").read_text("utf-8"))
 
 
 @contextlib.contextmanager
-def running(secret: str, store: Store):
-    server = Receiver(("127.0.0.1", 0), secret, store)
+def running(secret: str, store: Store, test_clock: bool = True):
+    """The receiver on a free port. With test_clock it takes its clock from the header a vector gives."""
+    server = Receiver(("127.0.0.1", 0), secret, store, test_clock=test_clock)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     try:
@@ -54,6 +55,8 @@ def post(port: int, request: dict) -> int:
     headers = {"Content-Type": "application/json; charset=utf-8"}
     if request["signature"] is not None:
         headers["X-Signature"] = request["signature"]
+    if "clock" in request:  # the receiver's clock when this request arrives
+        headers[receiver.CLOCK_HEADER] = request["clock"]
     req = urllib.request.Request(f"http://127.0.0.1:{port}/", data=wire(request), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
@@ -177,7 +180,8 @@ def test_a_database_of_version_1_2_still_opens(tmp_path: Path) -> None:
     old.commit()
     old.close()
     store = Store(path)
-    assert store.db.execute("SELECT seq, built, began FROM highest").fetchall() == [(1, str(began), None)]
+    # The moment the highest sequence arrived was not kept then: the timestamp of its payload stands in for it.
+    assert store.db.execute("SELECT seq, seen, began FROM highest").fetchall() == [(1, str(began), None)]
     assert store.db.execute("SELECT built FROM deleted").fetchall() == [(str(deleted),)]
     request = CASE["deletion"]["requests"][0]  # sync 2101, built a quarter of an hour before the deletion
     store.apply(json.loads(request["body"]), wire(request))
@@ -199,7 +203,7 @@ def test_every_body_gets_an_answer(tmp_path: Path) -> None:
 
 def test_a_fault_while_storing_is_answered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     """Should storing a payload ever fail, the request still gets a status: 500, which the app tries again."""
-    def fail(self: Store, payload: dict, body: bytes) -> None:
+    def fail(self: Store, payload: dict, body: bytes, now: int | None = None) -> list[str]:
         raise RuntimeError("the disk is full")
     monkeypatch.setattr(Store, "apply", fail)
     with running(SECRET, Store(str(tmp_path / "receiver.db"))) as port:
@@ -237,6 +241,121 @@ def test_a_time_is_read_by_the_one_grammar(text: object, nanoseconds: int | None
 def test_a_sequence_is_a_whole_number_from_0_to_2_53_minus_1() -> None:
     assert [receiver.sequence(value) for value in (0, 1842, 1842.0, 2 ** 53 - 1)] == [0, 1842, 1842, 2 ** 53 - 1]
     assert all(receiver.sequence(value) is None for value in (-1, 1842.5, 2 ** 53, 1e300, "1842", True, None, [1842]))
+
+
+def sync(sequence: int, timestamp: str, steps: int, **more: object) -> dict:
+    """A small payload: one day total, and what a test adds."""
+    return {"timestamp": timestamp, "source": "health_connect", "sequence": sequence,
+            "daily_totals": [{"date": "2026-11-27", "steps": steps}], **more}
+
+
+def steps_held(store: Store) -> int:
+    return store.state()["days"]["daily_totals"]["2026-11-27"]["steps"]
+
+
+def test_a_timestamp_ahead_of_the_clock_is_ordered_by_its_arrival_and_said(tmp_path: Path) -> None:
+    """R41: the effective time is the timestamp, or the moment of arrival when the timestamp lies after it.
+    More than ten minutes ahead is worth a line to whoever runs the receiver; less is two clocks that differ."""
+    store, now = Store(str(tmp_path / "receiver.db")), receiver.instant("2026-11-27T08:10:00Z")
+    assert store.apply(sync(1, "2026-11-27T08:09:59Z", 10), b"1", now) == []
+    assert store.apply(sync(2, "2026-11-27T08:20:00.000000001Z", 20), b"2", now + 1) == []  # ten minutes: not said, still not believed
+    assert store.db.execute("SELECT built FROM days").fetchall() == [(str(now + 1),)]
+    notes = store.apply(sync(3, "2099-01-01T00:00:00Z", 30), b"3", now + 2)
+    assert len(notes) == 1 and "2099-01-01T00:00:00Z" in notes[0] and "R41" in notes[0]
+    assert store.db.execute("SELECT built FROM days").fetchall() == [(str(now + 2),)]
+    assert store.apply(sync(4, "2026-11-27T08:20:00.000000004Z", 40), b"4", now + 3)  # one nanosecond over ten minutes
+
+
+def test_of_two_payloads_the_later_one_arrived_later(tmp_path: Path) -> None:
+    """R41: a clock that reads the same twice, or a little earlier, is taken a step past the previous arrival.
+    A clock that was set back a second or more is believed."""
+    store, now = Store(str(tmp_path / "receiver.db")), receiver.instant("2026-11-27T08:10:00Z")
+    half, arrived = 500_000_000, []
+    for index, clock in enumerate((now, now, now - half, now - 4 * half, now - 4 * half)):
+        store.apply(sync(index, "2099-01-01T00:00:00Z", index), str(index).encode(), clock)
+        arrived.append(int(store.db.execute("SELECT built FROM days").fetchone()[0]))
+    assert arrived == [now, now + 1, now + 2, now - 4 * half, now - 4 * half + 1]
+
+
+def test_two_installs_on_one_address_are_said(tmp_path: Path) -> None:
+    """R32: the second new install within a day is two installs that share the address. One is a reinstall."""
+    store, minute = Store(str(tmp_path / "receiver.db")), 60 * 10 ** 9
+    start = receiver.instant("2026-11-27T09:00:00Z")
+    arrivals = [(49, "2026-11-27T09:00:00Z", 800), (1, "2026-11-27T09:10:00Z", 5000), (50, "2026-11-27T09:15:00Z", 1000),
+                (2, "2026-11-27T09:25:00Z", 5200), (51, "2026-11-27T09:30:00Z", 1100)]
+    notes = [store.apply(sync(*arrival), str(index).encode(), receiver.instant(arrival[1]) + 1)
+             for index, arrival in enumerate(arrivals)]
+    assert [len(found) for found in notes] == [0, 0, 0, 1, 0] and "R32, R43" in notes[3][0]
+    assert steps_held(store) == 1100  # each is the latest when it arrives
+    # The same a day later is one more reinstall, and says nothing.
+    assert store.apply(sync(1, "2026-11-28T09:25:00Z", 7), b"later", start + 2 * 24 * 60 * minute) == []
+
+
+def test_the_clock_is_the_receivers_own_unless_it_is_started_for_a_test(tmp_path: Path) -> None:
+    """X-Test-Clock is not signed. Only a receiver started with test_clock reads it."""
+    request = CASE["android-sync"]["requests"][0]
+    built = receiver.instant(json.loads(request["body"])["timestamp"])
+    for test_clock, kept in ((False, built), (True, receiver.instant("2000-01-01T00:00:00Z"))):
+        store = Store(str(tmp_path / f"{test_clock}.db"))
+        with running(SECRET, store, test_clock) as port:
+            assert post(port, {**request, "clock": "2000-01-01T00:00:00Z"}) == 200
+        assert {row[0] for row in store.db.execute("SELECT built FROM records")} == {str(kept)}
+    store, before = Store(str(tmp_path / "now.db")), time.time_ns()
+    store.apply(sync(1, "2099-01-01T00:00:00Z", 1), b"1")
+    assert before <= int(store.db.execute("SELECT built FROM days").fetchone()[0]) <= time.time_ns()
+
+
+def test_the_receivers_own_clock_set_back_does_not_hide_a_new_install(tmp_path: Path) -> None:
+    """The moment the highest sequence arrived is kept on this receiver's clock. When that clock is set back,
+    the moment lies in the future, where no payload can be later than it: it is brought back to now."""
+    store, hour = Store(str(tmp_path / "receiver.db")), 3600 * 10 ** 9
+    noon = receiver.instant("2026-11-27T12:00:00Z")
+    store.apply(sync(500, "2026-11-27T11:59:00Z", 100), b"1", noon + 24 * hour)  # this receiver's clock is a day ahead
+    store.apply(sync(1, "2026-11-27T12:30:00Z", 200), b"2", noon + hour)  # and is right again: a new install, not yet seen as one
+    assert steps_held(store) == 100
+    assert store.db.execute("SELECT seq, seen FROM highest").fetchall() == [(500, str(noon + hour))]
+    store.apply(sync(2, "2026-11-27T13:15:00Z", 300), b"3", noon + 2 * hour)
+    assert steps_held(store) == 300
+    # The same for the start of an install that this receiver's clock put in the future: a payload that
+    # says 2099 began one while that clock was a day ahead. The payloads after it are of that install.
+    store.apply(sync(1, "2099-01-01T00:00:00Z", 400), b"4", noon + 26 * hour)
+    assert store.db.execute("SELECT began FROM highest").fetchall() == [(str(noon + 26 * hour),)]
+    store.apply(sync(2, "2026-11-27T15:00:00Z", 500), b"5", noon + 3 * hour + 1)
+    store.apply(sync(3, "2026-11-27T15:15:00Z", 600), b"6", noon + 3 * hour + 2)
+    assert steps_held(store) == 600
+    assert store.db.execute("SELECT seq, began FROM highest").fetchall() == [(3, str(noon + 3 * hour + 1))]
+
+
+@pytest.mark.parametrize(("tombstone", "payload", "later"), [
+    ((3002, "06:15"), (3003, "05:30", False), False),  # one install: the sequence, whatever the clock said
+    ((3002, "06:15"), (3001, "07:00", False), True),
+    ((3002, "06:15"), (3002, "06:15", False), False),  # the payload that carried the deletion
+    ((None, "06:15"), (1, "07:00", False), False),  # across installs: the effective time
+    ((None, "06:15"), (1, "06:00", False), True),
+    ((None, "06:15"), (1, "06:15", False), False),  # the same instant: stored again
+    ((7, "06:15"), (None, "06:15", True), True),  # unless the current install deleted it and the payload is of an earlier one
+    ((7, "06:15"), (None, "06:00", True), True),
+    ((7, "06:15"), (None, "06:30", False), False),  # a payload without a sequence, built later
+    ((7, None), (None, "06:00", True), False),  # a time that is missing decides nothing
+])
+def test_a_tombstone_is_ordered_by_sequence_within_an_install(tombstone: tuple, payload: tuple, later: bool) -> None:
+    """The same table as in the TypeScript test."""
+    at = lambda clock: None if clock is None else receiver.instant(f"2026-11-21T{clock}:00Z")  # noqa: E731
+    origin = receiver.Origin(payload[0], at(payload[1]), "health_connect", payload[2])
+    built = None if tombstone[1] is None else str(at(tombstone[1]))
+    assert receiver.deleted_later(tombstone[0], built, origin) is later
+
+
+@pytest.mark.parametrize(("body", "read"), [
+    (b'{"a":1,"b":{"a":2},"c":[{"a":3},{"a":4}]}', True),
+    (b'{"a":1,"a":2}', False), (b'{"a":1,"a":1}', False), (b'{"a":{"b":1,"b":2}}', False),
+    (b'{"a":[{"b":1,"c":2,"b":3}]}', False), (b'{"a":1,"\\u0061":2}', False), (b'{"":1,"":2}', False),
+    (b'{"__proto__":1,"__proto__":2}', False), (b'{"a":1,"A":2}', True), (b'{"a":"\\",\\"a\\":1"}', True),
+    (b'{"\xc3\xa9":1,"e\xcc\x81":2}', True),
+])
+def test_a_name_twice_in_one_object_is_not_read(body: bytes, read: bool) -> None:
+    """R42, and the same table as in the TypeScript test: names are compared as they read after their escapes."""
+    assert (receiver.parse(body) is not None) is read
 
 
 def test_state_option_prints_the_state(tmp_path: Path) -> None:

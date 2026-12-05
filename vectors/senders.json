@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "spec": "1.3.0",
   "about": "Requests a sender could make, good and bad, built by vectors/generate.py. Each has the verdict of vectors/check_sender.py and the checks it fails. See vectors/README.md.",
   "cases": [
@@ -304,6 +304,22 @@
         "warned": []
       },
       "since": "1.3.0"
+    },
+    {
+      "name": "another-sender-exercise-core-training",
+      "about": "core_training, a canonical name of its own from specification 1.4: it is not calisthenics.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"daily_totals\": [{\"date\": \"2026-11-20\", \"steps\": 4890}], \"exercise\": [{\"uuid\": \"7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92\", \"type\": \"core_training\", \"start_time\": \"2026-11-20T06:10:00Z\", \"end_time\": \"2026-11-20T06:40:00Z\", \"duration_seconds\": 1800, \"kcal\": 301.5, \"meters\": 5020.0, \"source\": \"Example Band 2\"}]}",
+        "signature": "sha256=56e84eded71598a771ceb2f9f5cf05486e5fddc69eb212fdf5e803d05deb0dfa",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": []
+      },
+      "since": "1.4.0"
     },
     {
       "name": "another-sender-exercise-other-workout",
@@ -1085,6 +1101,60 @@
         ],
         "warned": []
       }
+    },
+    {
+      "name": "name-twice",
+      "about": "sequence twice in the body's object. One parser keeps the first and another the last, so a sender never writes one name twice in one object.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"sequence\":1843,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=fb9c69010aa875cb06d7c40b69e9ebbd5d79edc2c8f82d77c3afe2cf955d7d9c",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "names"
+        ],
+        "warned": []
+      },
+      "since": "1.4.0"
+    },
+    {
+      "name": "name-twice-in-a-record",
+      "about": "count twice inside a steps record.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"count\":0,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=18e6e93b4a817cd0651c63d8495188c3698aba3829e70f4ba9178595b6060cb4",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "names"
+        ],
+        "warned": []
+      },
+      "since": "1.4.0"
+    },
+    {
+      "name": "name-twice-with-an-escape",
+      "about": "app_version twice with one value, the second time written with an escape: the names are compared as they read, and the same value twice is still a name twice.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}],\"\\u0061pp_version\":\"1.36.0\"}",
+        "signature": "sha256=205ae6bd6a39d850ccb645ed36d2b2863e91a3cbbd983156c6c8e6c84b025053",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "names"
+        ],
+        "warned": []
+      },
+      "since": "1.4.0"
     },
     {
       "name": "content-type-text",

@@ -9,12 +9,12 @@ Capture a request your sender made, the body exactly as it went over the wire an
 X-Signature header, and this script says what a receiver would trip over: a signature that is not
 over those bytes, a byte order mark, bytes that are not UTF-8, a body that is not one JSON object,
 a string that is not valid Unicode, a number that fits no double, nesting deeper than 32 levels,
-missing top-level fields, a source that is not an identifier or does not fit the payload, times
+a name twice in one object, missing top-level fields, a source that is not an identifier or does not fit the payload, times
 that are not in the one form of a time in UTC with Z, a record without uuid or a uuid twice, a
 sequence that is missing or not a whole number from 0 to 2^53 - 1, a test ping with records, a
 protocol that is not 1.x, and from a sender with a source of its own: heart rate variability
 without method and an exercise type that is not a canonical name. Each check names the rule it
-rests on in spec/README.md, S1 to S19.
+rests on in spec/README.md, S1 to S20.
 
 --request takes a JSON file with "body" (the body as a string) or "body_base64" (its bytes), and
 optionally "signature", "content_type", "url" and "secret". --content-type and --url add two
@@ -65,17 +65,18 @@ TIME = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-
 # The canonical names of exercise-types.md, the one table a sender with a source of its own picks a type from (S19).
 EXERCISE_TYPES = frozenset("""
     archery badminton barre baseball basketball biking biking_stationary boot_camp bowling boxing calisthenics
-    cardio_dance cooldown cricket cross_country_skiing cross_training curling dance_inspired_training dancing
-    downhill_skiing elliptical equestrian_sports exercise_class fencing fishing fitness_gaming football_american
-    football_australian frisbee_disc functional_strength_training golf guided_breathing gymnastics hand_cycling
-    handball high_intensity_interval_training hiking hockey hunting ice_hockey ice_skating jump_rope kickboxing
-    lacrosse martial_arts mind_and_body mixed_cardio mixed_metabolic_cardio_training other_workout paddling
-    paragliding pickleball pilates play preparation_and_recovery racquetball rock_climbing roller_hockey rowing
-    rowing_machine rugby running running_treadmill sailing scuba_diving skating skiing snow_sports snowboarding
-    snowshoeing soccer social_dance softball squash stair_climbing stair_climbing_machine step_training
-    strength_training stretching surfing swim_bike_run swimming swimming_open_water swimming_pool table_tennis
-    tai_chi tennis track_and_field traditional_strength_training transition volleyball walking water_fitness
-    water_polo water_sports weightlifting wheelchair wheelchair_run_pace wheelchair_walk_pace wrestling yoga
+    cardio_dance cooldown core_training cricket cross_country_skiing cross_training curling
+    dance_inspired_training dancing downhill_skiing elliptical equestrian_sports exercise_class fencing fishing
+    fitness_gaming football_american football_australian frisbee_disc functional_strength_training golf
+    guided_breathing gymnastics hand_cycling handball high_intensity_interval_training hiking hockey hunting
+    ice_hockey ice_skating jump_rope kickboxing lacrosse martial_arts mind_and_body mixed_cardio
+    mixed_metabolic_cardio_training other_workout paddling paragliding pickleball pilates play
+    preparation_and_recovery racquetball rock_climbing roller_hockey rowing rowing_machine rugby running
+    running_treadmill sailing scuba_diving skating skiing snow_sports snowboarding snowshoeing soccer
+    social_dance softball squash stair_climbing stair_climbing_machine step_training strength_training
+    stretching surfing swim_bike_run swimming swimming_open_water swimming_pool table_tennis tai_chi tennis
+    track_and_field traditional_strength_training transition volleyball walking water_fitness water_polo
+    water_sports weightlifting wheelchair wheelchair_run_pace wheelchair_walk_pace wrestling yoga
 """.split())
 # The keys that hold a time, wherever they are in a payload.
 TIME_KEYS = {"timestamp", "time", "start_time", "end_time", "session_end_time", "bucket_start", "bucket_end",
@@ -304,9 +305,9 @@ def check(body: bytes, signature: str | None, secret: str | None, *, content_typ
         return out
     out.append(Result("json", "S1, S10", "ok", "JSON"))
     out.append(nesting)
-    if twice:
-        out.append(Result("names", "S1", "warn", f"a name occurs twice in one object, and parsers differ on which "
-                          f"value they keep: {some(twice)}"))
+    out.append(Result("names", "S20", "fail" if twice else "ok", f"a name occurs twice in one object, and parsers differ "
+                      f"on which value they keep: {some(twice)}. A receiver refuses the body" if twice else
+                      "every name once in its object"))
     if not isinstance(payload, dict):
         out.append(Result("object", "S1", "fail", f"the body is a JSON {type(payload).__name__}, not one object"))
         return out

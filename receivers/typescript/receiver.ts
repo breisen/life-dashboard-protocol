@@ -4,12 +4,13 @@
 //   node receiver.ts [--host 0.0.0.0] [--port 8765] [--store store.json]
 //
 // It verifies X-Signature over the raw body, answers 401 when it does not match, refuses a body that
-// is not JSON or of another major version with 400, answers a test ping without storing anything,
-// and keeps the rest in memory, saved to a JSON file with --store: records by type and uuid, days
-// (daily_totals, screen_time, activity_rings) by key and date, buckets by type and window, and
-// deletions. sequence settles what a late payload may change within one install, the payload's
-// timestamp across installs. One phone per receiver: sequence counts per install. Every body gets
-// an answer, whatever is in it.
+// is not JSON, that has a name twice in one object or that is of another major version with 400,
+// answers a test ping without storing anything, and keeps the rest in memory, saved to a JSON file
+// with --store: records by type and uuid, days (daily_totals, screen_time, activity_rings) by key
+// and date, buckets by type and window, and deletions. sequence settles what a late payload may
+// change within one install, and across installs the effective time does: the payload's timestamp,
+// or the moment it arrived when the timestamp lies after that (R41). One install per receiver:
+// sequence counts per install. Every body gets an answer, whatever is in it.
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -19,14 +20,15 @@ import { parseArgs } from "node:util";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
-// The payload a record, a day or a deletion came from: its sequence, which orders the payloads of
-// one install, its timestamp (when it was built, in nanoseconds), and its top-level source (which
-// sender built it). earlier marks a payload of an earlier install: it has no sequence any more,
-// and its timestamp orders it (R38).
+// The payload a record, a day, a bucket or a deletion came from: its sequence, which orders the
+// payloads of one install, its effective time in nanoseconds (its timestamp, or the moment it
+// arrived when that is earlier, R41), and its top-level source (which sender built it). earlier
+// marks a payload of an earlier install: it has no sequence any more, and its effective time
+// orders it (R38).
 type Origin = { seq: number | null; at: bigint | null; source: string | null; earlier?: boolean };
 type Row = { seq: number | null; at?: bigint | null; data: JsonObject; sender?: string | null };
 type Tombstone = { seq: number | null; at: bigint | null };
-type Bucket = { data: JsonObject; sender: string | null };
+type Bucket = { seq?: number | null; at?: bigint | null; data: JsonObject; sender: string | null };
 type Table<T> = Map<string, Map<string, T>>;
 type Section = Record<string, Record<string, Json>>;
 export type State = { records: Section; days: Section; buckets: Section };
@@ -37,6 +39,10 @@ const HRV_METHOD = new Map([["health_connect", "rmssd"], ["healthkit_ios", "sdnn
 export const MAX_BODY = 32 * 1024 * 1024; // a backfill payload can be several megabytes
 export const MAX_DEPTH = 64; // arrays and objects inside each other, the body's own object counted (R39)
 const KEY = /^[a-z_][a-z0-9_]{0,63}$/; // a payload key that goes into the log as it is
+const AHEAD = 10n * 60n * 1_000_000_000n; // a timestamp this many nanoseconds after this receiver's clock is logged (R41)
+const ALTERNATING = 24n * 3600n * 1_000_000_000n; // two new installs within this many nanoseconds: two installs on one address
+const SECOND = 1_000_000_000n; // this receiver's clock reads less than this much earlier than before: the same moment, not a clock set back
+export const CLOCK_HEADER = "x-test-clock"; // with --test-clock only: this receiver's clock for one request, for the vectors
 // Change these before createReceiver, as the tests do.
 export const LIMITS = {
   connections: 64, // open at once; one more is closed right away, and the app tries again
@@ -86,14 +92,51 @@ function strict(name: string, value: unknown): unknown {
   return value;
 }
 
+// Whether one object in a JSON text has the same name twice, at any depth. JSON.parse keeps the
+// last of the two where another parser keeps the first, and says nothing. Called on a text that
+// JSON.parse took, so a string in an object right after { or , is a name. The names are compared
+// as they read after their escapes: "a" and "\u0061" are one name.
+function nameTwice(text: string): boolean {
+  const names: (Set<string> | null)[] = []; // per open object the names seen, per open array null
+  let name = false; // the next string is a name
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      const start = i;
+      for (i++; text[i] !== '"'; i++) if (text[i] === "\\") i++; // a backslash: skip what it escapes
+      if (!name) continue;
+      const seen = names[names.length - 1] as Set<string>;
+      const read = JSON.parse(text.slice(start, i + 1)) as string;
+      if (seen.has(read)) return true;
+      seen.add(read);
+      name = false;
+    } else if (char === "{") {
+      names.push(new Set());
+      name = true;
+    } else if (char === "[") {
+      names.push(null);
+      name = false;
+    } else if (char === "}" || char === "]") {
+      names.pop();
+      name = false;
+    } else if (char === ",") {
+      name = names[names.length - 1] !== null;
+    }
+  }
+  return false;
+}
+
 // The body as JSON (RFC 8259), or null when it is not, so that every receiver reads the same bytes
-// the same way (R29, R39). UTF-8 only: fatal makes the decoder refuse bytes that Buffer.toString
-// would quietly replace. It skips a BOM in front: a sender must not write one, and reading past it
-// loses nothing. JSON.parse already refuses NaN and Infinity. Nesting stops at MAX_DEPTH.
+// the same way (R29, R39, R42). UTF-8 only: fatal makes the decoder refuse bytes that
+// Buffer.toString would quietly replace. It skips a BOM in front: a sender must not write one, and
+// reading past it loses nothing. JSON.parse already refuses NaN and Infinity. Nesting stops at
+// MAX_DEPTH, and a name twice in one object is refused.
 export function parse(body: Buffer): unknown {
   if (depth(body) > MAX_DEPTH) return null;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body), strict);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
+    const value: unknown = JSON.parse(text, strict);
+    return nameTwice(text) ? null : value;
   } catch {
     return null;
   }
@@ -121,11 +164,24 @@ function combine(old: JsonObject, add: JsonObject): JsonObject {
 }
 
 // Whether what a payload carries may replace what is stored. Against a payload of an earlier
-// install the stored one stays only when it came from a payload built later (R38). Otherwise
-// sequence decides, and without one on either side nothing is known to be older (R31).
-function newer(stored: { seq: number | null; at?: bigint | null }, origin: Origin): boolean {
-  if (origin.earlier) return stored.at == null || origin.at === null || origin.at >= stored.at;
-  return stored.seq === null || origin.seq === null || origin.seq >= stored.seq;
+// install the effective time decides (R38, R41): the stored one stays when it came from a payload
+// with a later one, and at the same instant when the current install stored it, which a seq
+// shows. Otherwise sequence decides, whatever the phone's clock said, and without one on either
+// side nothing is known to be older (R31).
+function newer(stored: { seq?: number | null; at?: bigint | null }, origin: Origin): boolean {
+  if (origin.earlier) return stored.at == null || origin.at === null || origin.at > stored.at || (origin.at === stored.at && stored.seq == null);
+  return stored.seq == null || origin.seq === null || origin.seq >= stored.seq;
+}
+
+// Whether a tombstone is newer than a payload. Within one install sequence decides and the clock
+// says nothing: a record written again by a later payload comes back, also when the phone's clock
+// was set back in between. Across installs, or without a sequence on either side, the effective
+// time decides (R25, R41); at the same instant the record is stored again, unless the current
+// install deleted it and the payload is of an earlier one.
+export function deletedLater(gone: Tombstone, origin: Origin): boolean {
+  if (gone.seq !== null && origin.seq !== null) return gone.seq > origin.seq;
+  if (gone.at === null || origin.at === null) return false;
+  return gone.at > origin.at || (gone.at === origin.at && gone.seq !== null && origin.earlier === true);
 }
 
 // The one form of a time in the protocol: RFC 3339 with an upper case T, Z or an offset, and a
@@ -190,9 +246,11 @@ export class Store {
   deleted: Table<Tombstone>;
   buckets: Table<Bucket>;
   applied: Set<string>; // the bodies whose buckets went in
-  // The highest sequence of the current install, the timestamp of that payload, and began, the
-  // timestamp of the payload that showed the install was a new one.
-  highest: { seq: number; at: bigint | null; began: bigint | null } | null;
+  // The highest sequence of the current install, seen, this receiver's clock when the payload
+  // that carried it arrived, and began, the effective time of the payload that showed the install
+  // was a new one.
+  highest: { seq: number; seen: bigint | null; began: bigint | null } | null;
+  arrived: bigint | null; // when the last payload arrived
   path: string | undefined;
 
   constructor(path?: string) {
@@ -207,19 +265,34 @@ export class Store {
     // And a bucket without the source of its payload.
     for (const rows of this.buckets.values()) for (const [start, b] of rows) if ("bucket_start" in b) rows.set(start, { data: b as unknown as JsonObject, sender: null });
     this.applied = new Set(saved.applied);
-    for (const table of [this.records, this.days, this.deleted]) for (const rows of table.values()) for (const row of rows.values()) row.at = stamp(row.at);
-    this.highest = saved.highest ? { seq: saved.highest.seq, at: stamp(saved.highest.at), began: stamp(saved.highest.began) } : null;
+    for (const table of [this.records, this.days, this.deleted, this.buckets]) for (const rows of table.values()) for (const row of rows.values()) row.at = stamp(row.at);
+    // Up to version 1.3 the highest sequence went with the timestamp of its payload, at, not with
+    // the moment it arrived. The timestamp is the closest there is to that moment.
+    this.highest = saved.highest
+      ? { seq: saved.highest.seq, seen: stamp(saved.highest.seen ?? saved.highest.at), began: stamp(saved.highest.began) }
+      : null;
+    this.arrived = stamp(saved.arrived);
   }
 
-  // Stores what a payload carries; body is the bytes it arrived as. A heartbeat needs no case of
-  // its own: it carries a writeback block and nothing to store. A payload that has deletions or
-  // records next to that block is not one, and is applied like any other.
-  apply(payload: JsonObject, body: Buffer): void {
+  // Stores what a payload carries; body is the bytes it arrived as, and now this receiver's clock
+  // when it arrived, in nanoseconds. A heartbeat needs no case of its own: it carries a writeback
+  // block and nothing to store. A payload that has deletions or records next to that block is not
+  // one, and is applied like any other. Returns what there is to tell whoever runs this receiver.
+  apply(payload: JsonObject, body: Buffer, clock: bigint = BigInt(Date.now()) * 1_000_000n): string[] {
+    const now = this.arrival(clock);
+    const built = instant(payload.timestamp);
+    const notes: string[] = [];
+    if (built !== null && built - now > AHEAD) {
+      notes.push(`timestamp ${payload.timestamp} is more than 10 minutes ahead of this receiver's clock: `
+        + "the payload is ordered by the moment it arrived (R41). Check the clock of the phone, and of this receiver");
+    }
+    // The effective time (R41). A timestamp in the future would otherwise outrank everything that
+    // arrives until that day comes: no later total, edit or deletion would apply.
     const origin = this.install({
       seq: sequence(payload.sequence),
-      at: instant(payload.timestamp),
+      at: built === null ? null : built < now ? built : now,
       source: typeof payload.source === "string" ? payload.source : null,
-    });
+    }, now, notes);
     const stored = new Set<string>(); // what this payload stored, so its own records never replace each other
     const buckets: [string, JsonObject][] = [];
     // Deletions first, so a record in the same payload that replaces a deleted one stays.
@@ -248,53 +321,78 @@ export class Store {
     if (this.path) {
       const saved = {
         records: toObject(this.records), days: toObject(this.days), deleted: toObject(this.deleted),
-        buckets: toObject(this.buckets), applied: [...this.applied], highest: this.highest,
+        buckets: toObject(this.buckets), applied: [...this.applied], highest: this.highest, arrived: this.arrived,
       };
       // Write a new file and move it over the old one, so a crash never leaves half a file.
       const text = JSON.stringify(saved, (_name, value) => (typeof value === "bigint" ? String(value) : value));
       writeFileSync(this.path + ".tmp", text, { mode: 0o600 }); // health data: owner only
       renameSync(this.path + ".tmp", this.path);
     }
+    return notes;
+  }
+
+  // When a payload arrived: this receiver's clock, and of two payloads the later one arrived
+  // later (R41). A clock that gives the same reading twice, or one a little earlier, is taken a
+  // step past the previous arrival: a payload that arrives after the one that began an install is
+  // then later than that start, however coarse the clock, and Date.now() counts in milliseconds.
+  // A reading a second or more earlier is a clock that was set back: it is believed, since holding
+  // on to a moment that is still to come would order every payload by it until that moment came.
+  private arrival(clock: bigint): bigint {
+    if (this.arrived !== null && this.arrived >= clock && this.arrived - clock < SECOND) clock = this.arrived + 1n;
+    this.arrived = clock;
+    return clock;
   }
 
   // Which install a payload is of, and with that whether its sequence still says anything.
   // sequence starts again at 1 after a reinstall. A payload with a lower sequence than the highest
-  // applied but a later timestamp comes from a new install (R19): forget the stored sequence
-  // numbers, and remember its timestamp as the start of the install. A late payload keeps the
-  // timestamp it was built with, so it never looks new. A payload with a sequence that was built
-  // before that start is of an earlier install (R38): its sequence compares with nothing and does
-  // not count as the highest, and its timestamp decides what it may replace.
-  private install(origin: Origin): Origin {
+  // applied, and an effective time after the moment that highest one arrived, comes from a new
+  // install (R19): forget the stored sequence numbers, and remember its effective time as the
+  // start of the install. A late payload of this install was built before the highest one, so
+  // before that one arrived, whatever the phone's clock said when either was built: it never
+  // looks new, also not after the clock was set back. A payload with a sequence whose effective
+  // time is not after that start is of an earlier install (R38): its sequence compares with
+  // nothing and does not count as the highest, and its effective time decides what it may replace.
+  private install(origin: Origin, now: bigint, notes: string[]): Origin {
     const { seq, at } = origin;
     if (seq === null || at === null) return origin;
+    // This receiver's own clock was set back. Nothing arrived, and no install began, later than
+    // now: a moment that is still to come would keep every new install from being recognised, and
+    // every payload of this one from counting as its own, until it came.
+    if (this.highest !== null) {
+      if (this.highest.seen !== null && this.highest.seen > now) this.highest.seen = now;
+      if (this.highest.began !== null && this.highest.began > now) this.highest.began = now;
+    }
     let began = this.highest?.began ?? null;
-    if (began !== null && at < began) return { ...origin, seq: null, earlier: true };
+    if (began !== null && at <= began) return { ...origin, seq: null, earlier: true };
     if (this.highest !== null && seq < this.highest.seq) {
-      if (this.highest.at === null || at <= this.highest.at) return origin; // a late payload of this install
-      for (const table of [this.records, this.days, this.deleted]) for (const rows of table.values()) for (const row of rows.values()) row.seq = null;
+      if (this.highest.seen === null || at <= this.highest.seen) return origin; // a late payload of this install
+      for (const table of [this.records, this.days, this.deleted, this.buckets]) for (const rows of table.values()) for (const row of rows.values()) row.seq = null;
+      if (began !== null && at - began < ALTERNATING) {
+        notes.push("sequence started again twice within a day: two installs seem to send to this address, and "
+          + "each new payload of one replaces the days of the other. Give each install an address of its own (R32, R43)");
+      }
       began = at;
     }
-    this.highest = { seq, at, began };
+    this.highest = { seq, seen: now, began };
     return origin;
   }
 
-  // Deleted by a newer payload than this one: it stays deleted. Newer by sequence, or built later:
-  // the sequence of another install says nothing here, and a replayed payload of an old install
-  // must not bring a record back. A payload built after the deletion restores it.
-  private deletedLater(type: string, uuid: Json | undefined, { seq, at }: Origin): boolean {
+  // Deleted by a newer payload than this one: it stays deleted. Newer by sequence within one
+  // install, by effective time otherwise: the sequence of another install says nothing here, and
+  // a replayed payload of an old install must not bring a record back.
+  private deletedLater(type: string, uuid: Json | undefined, origin: Origin): boolean {
     if (typeof uuid !== "string") return false;
     // A sample <record id>#<ms> goes with its record.
     return [uuid, uuid.split("#")[0]].some((id) => {
       const gone = this.deleted.get(type)?.get(id);
-      if (!gone) return false;
-      return (gone.seq !== null && seq !== null && gone.seq > seq) || (gone.at !== null && at !== null && gone.at > at);
+      return gone !== undefined && deletedLater(gone, origin);
     });
   }
 
   private delete(type: string, uuid: string, origin: Origin): void {
     const seq = origin.seq;
-    // An older deletion does not weaken a newer one. The tombstone keeps the timestamp next to the
-    // sequence: it is what still orders it after a reinstall.
+    // An older deletion does not weaken a newer one. The tombstone keeps the effective time next
+    // to the sequence: it is what still orders it after a reinstall.
     if (!this.deletedLater(type, uuid, origin)) inner(this.deleted, type).set(uuid, { seq, at: origin.at });
     const records = inner(this.records, type);
     for (const [id, row] of records) {
@@ -327,12 +425,27 @@ export class Store {
     rows.set(day.date as string, { seq: origin.seq, at: origin.at, data: day, sender: origin.source });
   }
 
-  // A window that comes again replaces the stored one when it says complete, and adds to it otherwise.
+  // A window that comes again replaces the stored one when it says complete, and adds to it
+  // otherwise (R33). A whole window is a version like a record or a day: it does not replace one
+  // that came from a newer payload (R17, R38). A part is added, also from a late payload of this
+  // install, which no other payload repeats; not from a payload of an earlier install when the
+  // window came from a payload with a later effective time, which was built later and covers it.
+  // The window keeps the sequence and the effective time of the newest payload that went into it.
   private bucket(type: string, bucket: JsonObject, origin: Origin): void {
     const rows = inner(this.buckets, type);
     const stored = rows.get(bucket.bucket_start as string);
-    const data = stored && bucket.complete !== true ? combine(stored.data, bucket) : bucket;
-    rows.set(bucket.bucket_start as string, { data, sender: origin.source });
+    const whole = bucket.complete === true;
+    let { seq, at } = origin;
+    let data = bucket;
+    if (stored) {
+      const late = !newer(stored, origin);
+      if (late && (whole || origin.earlier)) return;
+      if (!whole) {
+        data = combine(stored.data, bucket);
+        if (late) ({ seq, at } = { seq: stored.seq ?? null, at: stored.at ?? null });
+      }
+    }
+    rows.set(bucket.bucket_start as string, { seq, at, data, sender: origin.source });
   }
 
   private record(type: string, record: JsonObject, origin: Origin, fresh: Set<string>): void {
@@ -404,7 +517,7 @@ function reply(res: ServerResponse, status: number, answer: JsonObject): void {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
 }
 
-export function createReceiver(secret: string, store: Store, log = false): Server {
+export function createReceiver(secret: string, store: Store, log = false, testClock = false): Server {
   // Node checks its own two deadlines only this often; the default is every 30 seconds.
   const server = createServer({ connectionsCheckingInterval: 1000 }, (req, res) => {
     if (req.method === "GET") return reply(res, 200, { receiver: "life-dashboard-protocol typescript reference" });
@@ -444,14 +557,17 @@ export function createReceiver(secret: string, store: Store, log = false): Serve
         return done(401, { error: "invalid signature" });
       }
       const payload = parse(body);
-      if (!isObject(payload)) return done(400, { error: "not a JSON object" });
+      if (!isObject(payload)) return done(400, { error: "not a JSON object as the protocol reads one" });
       const protocol = payload.protocol; // absent or null means 1.x; another major is not ours to read
       if (protocol !== undefined && protocol !== null && !(typeof protocol === "string" && protocol.split(".")[0] === "1")) {
         return done(400, { error: "unsupported protocol version" });
       }
+      let notes: string[] = [];
       if (payload.test !== true) { // a test ping carries no data
+        // This receiver's clock, or with --test-clock the one a vector gives for this request.
+        const now = testClock ? instant(req.headers[CLOCK_HEADER]) : null;
         try {
-          store.apply(payload, body);
+          notes = store.apply(payload, body, now ?? undefined);
         } catch (error) {
           // A fault here is ours, not the sender's: the app tries a 500 again, a closed socket says nothing.
           console.error(error);
@@ -459,6 +575,7 @@ export function createReceiver(secret: string, store: Store, log = false): Serve
         }
       }
       done(200, {}, payload);
+      if (log) for (const note of notes) console.log(`note: ${note}`);
     });
   });
   // Node handles every connection on one thread, so a slow client blocks nobody; these keep slow
@@ -478,6 +595,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       port: { type: "string", default: "8765" },
       store: { type: "string" },
       state: { type: "boolean", default: false },
+      // For vectors/check_receiver.py --clock-header X-Test-Clock: take this receiver's clock from
+      // that header of a request. The header is not signed: never on a receiver a phone sends to.
+      "test-clock": { type: "boolean", default: false },
     },
   });
   if (values.state) {
@@ -493,8 +613,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error("  node -e 'console.log(require(\"node:crypto\").randomBytes(32).toString(\"base64url\"))'");
     process.exit(2);
   }
-  const server = createReceiver(secret, new Store(values.store), true);
+  const server = createReceiver(secret, new Store(values.store), true, values["test-clock"]);
   server.listen(Number(values.port), values.host, () => {
     console.log(`Listening on http://${values.host}:${values.port}/` + (values.store ? `, storing in ${values.store}` : ", in memory"));
+    if (values["test-clock"]) console.log("Test clock: the clock is taken from the X-Test-Clock header of a request. Not for a receiver a phone sends to.");
   });
 }

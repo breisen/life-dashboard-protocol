@@ -7,7 +7,9 @@
 
 Every request of a case is posted with its exact bytes and headers. Checked: that every request
 gets a response (R39), the status of each (any 2xx where the case says 200, else exactly 401 or
-400), and that no response carries what the app would take for a signed answer (R12).
+400), and that no response carries what the app would take for a signed answer (R12). Where a
+request says "status_level": "should", the exact status is a SHOULD and is checked from --level
+should on; at --level must such a request has to get a response, and the state says the rest.
 
 A run checks status only, or status and storage, and says which in its first and its last lines.
 What a receiver stores does not show over HTTP, so it is checked only with --state-command. Most
@@ -28,6 +30,13 @@ made for that case. Only the parts the command prints are compared: records, day
     python3 vectors/check_receiver.py --level may \\
         --start "python3 receiver.py --port {port} --db {dir}/r.db" \\
         --state-command "python3 receiver.py --db {dir}/r.db --state"
+
+A receiver orders payloads of different installs by their timestamp, or by its own clock when a
+timestamp lies after that (R41). So every request carries "clock", the receiver's clock at the
+moment that request arrives, and --clock-header NAME sends it in that header for a receiver that
+takes its clock from it while it is tested. A case marked "needs_clock" is not reached on the
+clock of the machine that runs the test, which is later than every timestamp in it: such a case
+is skipped without --clock-header. All of them are SHOULD cases.
 
 Standard library only, Python 3.11 or newer. Exit status: 0 when every case run passes, 1 when
 one fails, 2 when the receiver cannot be reached or started, or an option is wrong. The exit
@@ -115,17 +124,21 @@ def status_matches(expected: int, status: int) -> bool:
     return 200 <= status < 300 if expected == 200 else status == expected
 
 
-def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool, answered: list[bool]) -> tuple[list[str], list[str]]:
-    """The statuses seen and the problems found. answered holds whether this receiver answered a request
-    before: one that never did cannot be reached, which raises SetupError, and one that did and now
-    does not has failed the request (R39)."""
-    statuses, problems = [], []
+def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool, answered: list[bool],
+             clock_header: str | None = None, should: bool = True) -> tuple[list[str], list[str], int]:
+    """The statuses seen, the problems found, and how many of those break a SHOULD only. answered holds
+    whether this receiver answered a request before: one that never did cannot be reached, which
+    raises SetupError, and one that did and now does not has failed the request (R39). should says
+    whether the run holds a status that is a SHOULD to the letter."""
+    statuses, problems, only_should = [], [], 0
     total = len(case["requests"])
     for number, request in enumerate(case["requests"], 1):
         body = wire(request)
         headers = {"Content-Type": content_type(body), **extra}
         if request["signature"] is not None:
             headers["X-Signature"] = request["signature"]
+        if clock_header and "clock" in request:
+            headers[clock_header] = request["clock"]
         try:
             status, response_headers, answer = post(url, body, headers)
         except (OSError, http.client.HTTPException) as error:
@@ -138,13 +151,16 @@ def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool, a
         answered[0] = True
         statuses.append(str(status))
         expected = request["expect"]["status"]
-        if not status_matches(expected, status):
+        a_should = request["expect"].get("status_level") == "should"
+        if not status_matches(expected, status) and (should or not a_should):
             wanted = "a 2xx" if expected == 200 else str(expected)
-            problems.append(f"request {number} of {total}: expected {wanted}, got {status}")
+            problems.append(f"request {number} of {total}: expected {wanted}, got {status}"
+                            + (". The status is a SHOULD here; that nothing is stored is the MUST" if a_should else ""))
+            only_should += a_should
         if not signed_answer:
             for mark in signed_answer_marks(response_headers, answer):
                 problems.append(f"request {number} of {total}: the response has {mark} (R12)")
-    return statuses, problems
+    return statuses, problems, only_should
 
 
 def differences(expected: object, held: object, path: str = "state") -> list[str]:
@@ -261,7 +277,8 @@ def list_cases(cases: list[dict], secrets: list[str]) -> None:
     for case in cases:
         statuses = " ".join(str(request["expect"]["status"]) for request in case["requests"])
         letter = chr(ord("A") + secrets.index(case["secret"]))
-        print(f"{case['level']:<7}{case['name']:<{width + 2}}{letter:<8}{statuses:<22}{describe_state(case['state'])}")
+        print(f"{case['level']:<7}{case['name']:<{width + 2}}{letter:<8}{statuses:<22}{describe_state(case['state'])}"
+              + (", needs --clock-header" if case.get("needs_clock") else ""))
     print()
     for index, secret in enumerate(secrets):
         count = sum(case["secret"] == secret for case in cases)
@@ -295,6 +312,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="send this header with every request too, such as an Authorization header; can be repeated")
     parser.add_argument("--signed-answer", action="store_true",
                         help="the receiver implements the optional signed answer: skip the R12 check")
+    parser.add_argument("--clock-header", metavar="NAME",
+                        help="send the clock of every request in this header, such as X-Test-Clock, to a receiver "
+                        "that takes its clock from it while it is tested. Without it the cases that need the "
+                        "receiver's clock set are skipped")
     parser.add_argument("--wait", type=float, metavar="SECONDS",
                         help="wait this long for the receiver to accept connections (default 0, with --start 30)")
     parser.add_argument("--vectors", type=Path, default=Path(__file__).resolve().parent / "payloads.json",
@@ -330,6 +351,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.state_command and not args.start:
         parser.error("--state-command needs --start: the state of a case is that of a receiver started for it")
+    if args.clock_header is not None and not args.clock_header.strip():
+        parser.error("--clock-header needs the name of a header")
+    # Reached only on the clock the case gives: without a header to send it in, such a case is skipped.
+    no_clock = [] if args.clock_header else [case for case in cases if case.get("needs_clock")]
+    cases = [case for case in cases if case not in no_clock]
+    if not cases:
+        parser.error("every selected case needs the receiver's clock set: give --clock-header")
     if args.start:
         url_template = args.url or "http://127.0.0.1:{port}/"
         wait = 30.0 if args.wait is None else args.wait
@@ -350,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         url_template, wait = args.url, args.wait or 0.0
         runs = [(args.secret, [case for case in cases if case["secret"] == args.secret])]
         skipped = [case for case in cases if case["secret"] != args.secret]
+        cases = [case for case in cases if case not in skipped]
         if not runs[0][1]:
             parser.error("no selected case is signed with that secret: start the receiver with a secret "
                          "the cases use, --list shows them")
@@ -359,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
           f"{LEVEL_NAMES[args.level]} cases")
     print(f"Checking: {checking}" + ("" if args.state_command else
                                       ". What the receiver stores is not checked: that takes --start and --state-command"))
-    width = max(len(case["name"]) for case in cases)
+    width = max(len(case["name"]) for case in cases + skipped + no_clock)
     passed, failed, status_only, must_failed = 0, 0, 0, 0
     try:
         for secret, selected in runs:
@@ -388,14 +417,15 @@ def main(argv: list[str] | None = None) -> int:
                     wait_for(url, wait, process)
                     answered[0] = True
                 for case in selected:
-                    statuses, problems = run_case(url, case, extra, args.signed_answer, answered)
+                    statuses, problems, only_should = run_case(url, case, extra, args.signed_answer, answered,
+                                                               args.clock_header, "should" in levels)
                     if args.state_command:
                         problems += state_problems(filled(args.state_command), case, env)
                     elif not any(request["expect"]["status"] != 200 for request in case["requests"]):
                         status_only += 1
                     if problems:
                         failed += 1
-                        must_failed += case["level"] == "must"
+                        must_failed += case["level"] == "must" and len(problems) > only_should
                         print(f"FAIL  {case['level']:<7}{case['name']:<{width + 2}}{problems[0]}")
                         for problem in problems[1:]:
                             print(f"      {'':<7}{'':<{width + 2}}{problem}")
@@ -420,17 +450,23 @@ def main(argv: list[str] | None = None) -> int:
     for case in skipped:
         print(f"skip  {case['level']:<7}{case['name']:<{width + 2}}signed with secret "
               f"{chr(ord('A') + secrets.index(case['secret']))}, not the receiver's")
-    print(f"\n{passed} passed, {failed} failed, {len(skipped)} skipped"
+    for case in no_clock:
+        print(f"skip  {case['level']:<7}{case['name']:<{width + 2}}needs the receiver's clock set: --clock-header")
+    print(f"\n{passed} passed, {failed} failed, {len(skipped) + len(no_clock)} skipped"
           + (f", {left_out} left out by --level {args.level}" if left_out else ""))
     if skipped:
-        print("A skipped case needs a receiver started with its own secret (--list shows them): "
+        print("A case skipped for its secret needs a receiver started with that secret (--list shows them): "
               "run again against one with --secret, or use --start to run every case.")
+    if no_clock:
+        print(f"{plural(len(no_clock), 'case')} skipped for the clock: what they expect depends on the receiver's clock "
+              "at the moment each request arrives (R41), which the case gives. Run them with --clock-header NAME "
+              "against a receiver that reads its clock from that header while it is tested, see vectors/README.md.")
     print(f"Checked: {checking}. That every request got a response (R39), the status of every request"
           + (", not R12 (--signed-answer)" if args.signed_answer else ", no signed-answer marks in a response (R12)")
           + (", and what the receiver holds after every case, as the state command prints it."
              if args.state_command else "."))
     # Every MUST case ran: no --case, and with a state command each case gets a receiver with its own secret.
-    every_must = not args.case and not skipped
+    every_must = not args.case and not any(case["level"] == "must" for case in skipped + no_clock)
     if not args.state_command:
         print("Not checked: what the receiver stores, which HTTP does not show."
               + (f" {status_only} of the {passed + failed} cases run expect only 2xx: a receiver that accepts the "
@@ -447,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("Result: status and storage. This receiver passes the MUST cases of the Life Dashboard Protocol "
               f"{vectors['spec']} vectors, on the status of every response and on what it stores."
-              + (f" {plural(failed, 'case')} above the MUST level failed." if failed else ""))
+              + (f" {plural(failed, 'case')} failed on what is a SHOULD or a MAY." if failed else ""))
     host = urlsplit(url_template).hostname or ""
     if not args.start and urlsplit(url_template).scheme == "http" and not private_address(host):
         print(f"Note: {host} is reached over plain http and is not a private address. "

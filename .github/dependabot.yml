@@ -14,7 +14,9 @@ updates:
           - "*"
 
   # jsonschema and rfc3339-validator for the schema checks, pytest for the Python receiver.
-  # The pins must keep installing on Python 3.11, the oldest the receiver promises.
+  # The pins must keep installing on Python 3.9, the oldest the receiver promises. pytest has a
+  # line of its own for 3.9 in receivers/python/requirements.txt: pytest 9 needs 3.10, so that
+  # line stays at 8.
   - package-ecosystem: "pip"
     directories:
       - "/vectors"

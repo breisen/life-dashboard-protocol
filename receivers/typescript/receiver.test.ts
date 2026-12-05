@@ -12,9 +12,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createReceiver, instant, LIMITS, MAX_BODY, Store } from "./receiver.ts";
+import { CLOCK_HEADER, createReceiver, deletedLater, instant, LIMITS, MAX_BODY, parse, Store } from "./receiver.ts";
 
-type Request = { body?: string; body_base64?: string; signature: string | null };
+// clock is the receiver's clock when the request arrives, which a vector gives.
+type Request = { body?: string; body_base64?: string; signature: string | null; clock?: string };
 type Case = {
   name: string; secret: string; requests: (Request & { expect: { status: number; signature: string } })[];
   state: unknown; hrv?: Record<string, string>;
@@ -31,13 +32,15 @@ type Post = (r: Request) => Promise<number>;
 // The bytes on the wire: the body's UTF-8, or body_base64 decoded when the bytes are not UTF-8.
 const wire = (r: Request) => (r.body !== undefined ? Buffer.from(r.body, "utf8") : Buffer.from(r.body_base64!, "base64"));
 
-async function withReceiver(secret: string, store: Store, run: (post: Post, port: number) => Promise<void>) {
-  const server = createReceiver(secret, store);
+// The receiver on a free port. With testClock it takes its clock from the header a vector gives.
+async function withReceiver(secret: string, store: Store, run: (post: Post, port: number) => Promise<void>, testClock = true) {
+  const server = createReceiver(secret, store, false, testClock);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   const post = async (request: Request): Promise<number> => {
     const headers: Record<string, string> = { "Content-Type": "application/json; charset=utf-8" };
     if (request.signature !== null) headers["X-Signature"] = request.signature;
+    if (request.clock !== undefined) headers[CLOCK_HEADER] = request.clock;
     const response = await fetch(`http://127.0.0.1:${port}/`, {
       method: "POST",
       headers,
@@ -185,7 +188,8 @@ test("a store file of version 1.2 reads back: its timestamps were seconds", () =
       applied: [], highest: { seq: 1, at: Number(began) / 1e9 },
     }));
     const store = new Store(path);
-    assert.deepStrictEqual(store.highest, { seq: 1, at: began, began: null });
+    // The moment the highest sequence arrived was not kept then: the timestamp of its payload stands in for it.
+    assert.deepStrictEqual(store.highest, { seq: 1, seen: began, began: null });
     assert.deepStrictEqual(store.deleted.get("nutrition")?.get(sync2101.nutrition[0].uuid), { seq: null, at: deleted });
     // Sync 2101, built a quarter of an hour before the deletion: the meal stays deleted.
     store.apply(sync2101, wire(named("deletion").requests[0]));
@@ -249,6 +253,128 @@ test("a time is read by the one grammar", () => {
       "1796105520", 1796105520, null].map((text): [unknown, null] => [text, null]),
   ];
   for (const [text, nanoseconds] of times) assert.equal(instant(text), nanoseconds, JSON.stringify(text));
+});
+
+// A small payload: one day total, and what a test adds.
+const sync = (sequence: number, timestamp: string, steps: number) =>
+  ({ timestamp, source: "health_connect", sequence, daily_totals: [{ date: "2026-11-27", steps }] });
+const stepsHeld = (store: Store) => (store.state().days.daily_totals["2026-11-27"] as { steps: number }).steps;
+const builtOf = (store: Store) => [...store.days.get("daily_totals")!.values()].map((row) => row.at);
+
+// R41: the effective time is the timestamp, or the moment of arrival when the timestamp lies after
+// it. More than ten minutes ahead is worth a line to whoever runs the receiver; less is two clocks
+// that differ.
+test("a timestamp ahead of the clock is ordered by its arrival, and said", () => {
+  const store = new Store();
+  const now = instant("2026-11-27T08:10:00Z")!;
+  assert.deepStrictEqual(store.apply(sync(1, "2026-11-27T08:09:59Z", 10), Buffer.from("1"), now), []);
+  assert.deepStrictEqual(store.apply(sync(2, "2026-11-27T08:20:00.000000001Z", 20), Buffer.from("2"), now + 1n), []); // ten minutes: not said, still not believed
+  assert.deepStrictEqual(builtOf(store), [now + 1n]);
+  const notes = store.apply(sync(3, "2099-01-01T00:00:00Z", 30), Buffer.from("3"), now + 2n);
+  assert.ok(notes.length === 1 && notes[0].includes("2099-01-01T00:00:00Z") && notes[0].includes("R41"));
+  assert.deepStrictEqual(builtOf(store), [now + 2n]);
+  assert.equal(store.apply(sync(4, "2026-11-27T08:20:00.000000004Z", 40), Buffer.from("4"), now + 3n).length, 1); // one nanosecond over ten minutes
+});
+
+// R41: a clock that reads the same twice, or a little earlier, is taken a step past the previous
+// arrival. A clock that was set back a second or more is believed.
+test("of two payloads the later one arrived later", () => {
+  const store = new Store();
+  const now = instant("2026-11-27T08:10:00Z")!;
+  const half = 500_000_000n;
+  const arrived = [now, now, now - half, now - 4n * half, now - 4n * half].map((clock, index) => {
+    store.apply(sync(index, "2099-01-01T00:00:00Z", index), Buffer.from(String(index)), clock);
+    return builtOf(store)[0];
+  });
+  assert.deepStrictEqual(arrived, [now, now + 1n, now + 2n, now - 4n * half, now - 4n * half + 1n]);
+});
+
+// R32: the second new install within a day is two installs that share the address. One is a reinstall.
+test("two installs on one address are said", () => {
+  const store = new Store();
+  const arrivals: [number, string, number][] = [[49, "2026-11-27T09:00:00Z", 800], [1, "2026-11-27T09:10:00Z", 5000],
+    [50, "2026-11-27T09:15:00Z", 1000], [2, "2026-11-27T09:25:00Z", 5200], [51, "2026-11-27T09:30:00Z", 1100]];
+  const notes = arrivals.map((arrival, index) => store.apply(sync(...arrival), Buffer.from(String(index)), instant(arrival[1])! + 1n));
+  assert.deepStrictEqual(notes.map((found) => found.length), [0, 0, 0, 1, 0]);
+  assert.ok(notes[3][0].includes("R32, R43"));
+  assert.equal(stepsHeld(store), 1100); // each is the latest when it arrives
+  // The same a day later is one more reinstall, and says nothing.
+  const later = instant("2026-11-29T09:00:00Z")!;
+  assert.deepStrictEqual(store.apply(sync(1, "2026-11-28T09:25:00Z", 7), Buffer.from("later"), later), []);
+});
+
+// X-Test-Clock is not signed. Only a receiver started with the test clock reads it.
+test("the clock is the receiver's own unless it is started for a test", async () => {
+  const request = named("android-sync").requests[0];
+  const built = instant(JSON.parse(request.body!).timestamp)!;
+  for (const [testClock, kept] of [[false, built], [true, instant("2000-01-01T00:00:00Z")!]] as const) {
+    const store = new Store();
+    await withReceiver(SECRET, store, async (post) => {
+      assert.equal(await post({ ...request, clock: "2000-01-01T00:00:00Z" }), 200);
+    }, testClock);
+    assert.deepStrictEqual([...new Set([...store.records.values()].flatMap((rows) => [...rows.values()].map((row) => row.at)))], [kept]);
+  }
+  const store = new Store();
+  const before = BigInt(Date.now()) * 1_000_000n;
+  store.apply(sync(1, "2099-01-01T00:00:00Z", 1), Buffer.from("1"));
+  const [at] = builtOf(store);
+  assert.ok(at! >= before && at! <= BigInt(Date.now()) * 1_000_000n);
+});
+
+// The moment the highest sequence arrived is kept on this receiver's clock. When that clock is set
+// back, the moment lies in the future, where no payload can be later than it: it is brought back
+// to now.
+test("the receiver's own clock set back does not hide a new install", () => {
+  const store = new Store();
+  const hour = 3600n * 1_000_000_000n;
+  const noon = instant("2026-11-27T12:00:00Z")!;
+  store.apply(sync(500, "2026-11-27T11:59:00Z", 100), Buffer.from("1"), noon + 24n * hour); // this receiver's clock is a day ahead
+  store.apply(sync(1, "2026-11-27T12:30:00Z", 200), Buffer.from("2"), noon + hour); // and is right again: a new install, not yet seen as one
+  assert.equal(stepsHeld(store), 100);
+  assert.deepStrictEqual(store.highest, { seq: 500, seen: noon + hour, began: null });
+  store.apply(sync(2, "2026-11-27T13:15:00Z", 300), Buffer.from("3"), noon + 2n * hour);
+  assert.equal(stepsHeld(store), 300);
+  // The same for the start of an install that this receiver's clock put in the future: a payload
+  // that says 2099 began one while that clock was a day ahead. The payloads after it are of that install.
+  store.apply(sync(1, "2099-01-01T00:00:00Z", 400), Buffer.from("4"), noon + 26n * hour);
+  assert.equal(store.highest?.began, noon + 26n * hour);
+  store.apply(sync(2, "2026-11-27T15:00:00Z", 500), Buffer.from("5"), noon + 3n * hour + 1n);
+  store.apply(sync(3, "2026-11-27T15:15:00Z", 600), Buffer.from("6"), noon + 3n * hour + 2n);
+  assert.equal(stepsHeld(store), 600);
+  assert.deepStrictEqual(store.highest, { seq: 3, seen: noon + 3n * hour + 2n, began: noon + 3n * hour + 1n });
+});
+
+// The same table as in the Python test.
+test("a tombstone is ordered by sequence within an install", () => {
+  const at = (clock: string | null) => (clock === null ? null : instant(`2026-11-21T${clock}:00Z`));
+  const table: [[number | null, string | null], [number | null, string | null, boolean], boolean][] = [
+    [[3002, "06:15"], [3003, "05:30", false], false], // one install: the sequence, whatever the clock said
+    [[3002, "06:15"], [3001, "07:00", false], true],
+    [[3002, "06:15"], [3002, "06:15", false], false], // the payload that carried the deletion
+    [[null, "06:15"], [1, "07:00", false], false], // across installs: the effective time
+    [[null, "06:15"], [1, "06:00", false], true],
+    [[null, "06:15"], [1, "06:15", false], false], // the same instant: stored again
+    [[7, "06:15"], [null, "06:15", true], true], // unless the current install deleted it and the payload is of an earlier one
+    [[7, "06:15"], [null, "06:00", true], true],
+    [[7, "06:15"], [null, "06:30", false], false], // a payload without a sequence, built later
+    [[7, null], [null, "06:00", true], false], // a time that is missing decides nothing
+  ];
+  for (const [tombstone, payload, later] of table) {
+    const origin = { seq: payload[0], at: at(payload[1]), source: "health_connect", earlier: payload[2] };
+    assert.equal(deletedLater({ seq: tombstone[0], at: at(tombstone[1]) }, origin), later, JSON.stringify([tombstone, payload]));
+  }
+});
+
+// R42, and the same table as in the Python test: names are compared as they read after their escapes.
+test("a name twice in one object is not read", () => {
+  const table: [string, boolean][] = [
+    ['{"a":1,"b":{"a":2},"c":[{"a":3},{"a":4}]}', true],
+    ['{"a":1,"a":2}', false], ['{"a":1,"a":1}', false], ['{"a":{"b":1,"b":2}}', false],
+    ['{"a":[{"b":1,"c":2,"b":3}]}', false], ['{"a":1,"\\u0061":2}', false], ['{"":1,"":2}', false],
+    ['{"__proto__":1,"__proto__":2}', false], ['{"a":1,"A":2}', true], ['{"a":"\\",\\"a\\":1"}', true],
+    ['{"\u00e9":1,"e\u0301":2}', true],
+  ];
+  for (const [body, read] of table) assert.equal(parse(Buffer.from(body, "utf8")) !== null, read, body);
 });
 
 // Connections that send half a request head and then nothing.
