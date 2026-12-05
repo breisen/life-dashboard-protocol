@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Builds vectors/payloads.json: request bodies, their X-Signature, and what a receiver ends up with.
+"""Builds vectors/payloads.json and vectors/senders.json.
+
+payloads.json is for receivers: request bodies, their X-Signature, the status a receiver answers and
+what it ends up with. senders.json is for senders: requests a sender could make, good and bad, with
+the verdict vectors/check_sender.py gives them.
 
 Standard library only, and deterministic: the same script always writes the same bytes.
 
-    python3 vectors/generate.py           # write vectors/payloads.json
-    python3 vectors/generate.py --check   # exit 1 when the file differs from what this builds
+    python3 vectors/generate.py           # write both files
+    python3 vectors/generate.py --check   # exit 1 when a file differs from what this builds
 
 The bodies are not captured from a phone. They are built here from the apps' documentation and
 code, and written the way each app's JSON writer writes them: the Android app writes keys in the
@@ -15,12 +19,14 @@ from the records that went in, not computed by a receiver.
 
 Every case has a level: "must" when a receiver that meets the MUSTs of the specification passes
 it, "should" when it also needs a SHOULD, "may" when it checks a choice the specification leaves
-open. vectors/README.md says which rule each case rests on.
+open. vectors/README.md says which rule each case rests on. A case that needs a specification
+later than 1.0 names it in "since".
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import json
@@ -30,7 +36,9 @@ from datetime import datetime
 from pathlib import Path
 
 OUT = Path(__file__).with_name("payloads.json")
-VECTORS_VERSION = 2
+SENDERS_OUT = Path(__file__).with_name("senders.json")
+VECTORS_VERSION = 3
+SENDER_VECTORS_VERSION = 1
 SPEC_VERSION = "1.1.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
@@ -61,9 +69,10 @@ def ios_json(payload: dict) -> str:
     return text.replace("/", "\\/")
 
 
-def sign(secret: str, body: str) -> str:
+def sign(secret: str, body: str | bytes) -> str:
     """X-Signature: sha256= and the lowercase hex of HMAC-SHA256(secret as UTF-8, body as UTF-8)."""
-    return "sha256=" + hmac.new(secret.encode("utf-8"), body.encode("utf-8"), hashlib.sha256).hexdigest()
+    data = body if isinstance(body, bytes) else body.encode("utf-8")
+    return "sha256=" + hmac.new(secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
 
 
 def epoch_ms(instant: str) -> int:
@@ -184,7 +193,8 @@ def diag(raw: int, filtered: int, raw_min: str | None, raw_max: str | None, modi
 
 
 def android_health(timestamp: str, sequence: int, *, extra: dict | None = None,
-                   deleted: list[dict] | None = None, totals: list[dict] | None = None,
+                   deleted: list[dict] | None = None, buckets: dict | None = None,
+                   resolutions: dict | None = None, totals: list[dict] | None = None,
                    records: dict | None = None, diagnostics: dict | None = None) -> str:
     """A Health Connect payload, in the order HealthSyncManager.buildJsonPayload writes it."""
     payload: dict = {"timestamp": timestamp, "timezone": ZONE, "app_version": ANDROID_VERSION,
@@ -192,6 +202,9 @@ def android_health(timestamp: str, sequence: int, *, extra: dict | None = None,
     payload.update(extra or {})
     if deleted:
         payload["deleted_records"] = deleted
+    payload.update(buckets or {})
+    if resolutions:
+        payload["_resolutions"] = resolutions
     if totals:
         payload["daily_totals"] = totals
     payload.update(records or {})
@@ -413,6 +426,245 @@ ANDROID_PING = android_json({
 })
 
 
+# ------------------------------------------------------------------ heartbeat and writeback
+
+# A heartbeat: what an Android phone with Receive switched on posts to the Receive address when a
+# sync has nothing to send. A writeback block and nothing to act on: no sequence, no timezone.
+WRITEBACK = {"protocol": 1, "types": ["weight"], "history": False, "answer": "body", "ack": [], "failed": []}
+HEARTBEAT = android_json({"timestamp": "2026-11-20T07:45:00.336Z", "app_version": ANDROID_VERSION,
+                          "source": "health_connect", "writeback": WRITEBACK})
+
+
+def to_receive_address(body: str) -> str:
+    """The same payload as the Receive address gets it: with the writeback block at the end."""
+    return android_json({**json.loads(body), "writeback": WRITEBACK})
+
+
+# A deletion payload to that address. The block does not make it a heartbeat.
+DELETION_2103_RECEIVE = to_receive_address(DELETION_2103)
+
+
+# ------------------------------------------------------------------ buckets
+
+GARMIN = "com.garmin.android.apps.connectmobile"
+
+
+def measured(start: str, end: str, count: int, avg: float, low: float, high: float, sources: list[str]) -> dict:
+    """A bucket of a measured series, as ResolutionPayload.bucketJson writes it. Never complete."""
+    return {"bucket_start": start, "bucket_end": end, "sample_count": count, "avg": avg, "min": low, "max": high,
+            "sources": sources}
+
+
+def accumulated(start: str, end: str, count: int, total: float, sources: list[str], complete: bool) -> dict:
+    bucket = {"bucket_start": start, "bucket_end": end, "sample_count": count, "total": total, "sources": sources}
+    return {**bucket, "complete": True} if complete else bucket
+
+
+# The user set heart rate to one value per minute and steps to one per hour.
+RESOLUTIONS = {"heart_rate": "1m", "steps": "1h"}
+HR_0858 = measured("2026-11-20T08:58:00Z", "2026-11-20T08:59:00Z", 4, 70.5, 68.0, 74.0, [FITBIT])
+HR_0859 = measured("2026-11-20T08:59:00Z", "2026-11-20T09:00:00Z", 2, 72.0, 71.0, 73.0, [FITBIT])
+STEPS_07 = accumulated("2026-11-20T07:00:00Z", "2026-11-20T08:00:00Z", 5, 1200.0, [FITBIT], True)
+STEPS_08 = accumulated("2026-11-20T08:00:00Z", "2026-11-20T09:00:00Z", 3, 840.0, [FITBIT], True)
+# A watch uploads later: two more heart rate samples in a minute that was sent already, and steps
+# in two hours that were. The app could read the whole of the second hour again, not of the first.
+HR_0859_MORE = measured("2026-11-20T08:59:00Z", "2026-11-20T09:00:00Z", 2, 75.0, 74.0, 76.0, [GARMIN])
+STEPS_07_MORE = accumulated("2026-11-20T07:00:00Z", "2026-11-20T08:00:00Z", 1, 60.0, [GARMIN], False)
+STEPS_08_WHOLE = accumulated("2026-11-20T08:00:00Z", "2026-11-20T09:00:00Z", 4, 910.0, [FITBIT, GARMIN], True)
+# What a receiver holds after both: a bucket without complete is added to the stored window, one
+# with complete replaces it.
+HR_0859_BOTH = measured("2026-11-20T08:59:00Z", "2026-11-20T09:00:00Z", 4, 73.5, 71.0, 76.0, [FITBIT, GARMIN])
+STEPS_07_BOTH = accumulated("2026-11-20T07:00:00Z", "2026-11-20T08:00:00Z", 6, 1260.0, [FITBIT, GARMIN], False)
+
+BUCKETS_1846 = android_health(
+    "2026-11-20T09:15:02.118Z", 1846,
+    buckets={"heart_rate": [HR_0858, HR_0859], "steps": [STEPS_07, STEPS_08]}, resolutions=RESOLUTIONS,
+    totals=[DT_18, DT_19, DT_20_E],
+    diagnostics={
+        "steps": diag(104, 8, "2026-11-13T09:00:00Z", "2026-11-20T08:55:00Z", "2026-11-20T09:01:10.220Z",
+                      "2026-11-20T07:00:00Z", "2026-11-20T08:55:00Z", "2026-11-20T09:00:01.004Z",
+                      "2026-11-13T06:46:30.112Z"),
+        "heart_rate": diag(2330, 6, "2026-11-13T06:47:00Z", "2026-11-20T08:59:40Z", "2026-11-20T09:01:10.220Z",
+                           "2026-11-20T08:58:05Z", "2026-11-20T08:59:40Z", "2026-11-20T09:00:01.004Z",
+                           "2026-11-13T06:46:30.112Z"),
+    },
+)
+BUCKETS_1847 = android_health(
+    "2026-11-20T09:30:01.640Z", 1847,
+    buckets={"heart_rate": [HR_0859_MORE], "steps": [STEPS_07_MORE, STEPS_08_WHOLE]}, resolutions=RESOLUTIONS,
+    totals=[DT_18, DT_19, DT_20_F],
+    diagnostics={
+        "steps": diag(106, 2, "2026-11-13T09:00:00Z", "2026-11-20T08:55:00Z", "2026-11-20T09:21:44.870Z",
+                      "2026-11-20T07:40:00Z", "2026-11-20T08:20:00Z", "2026-11-20T09:15:02.118Z",
+                      "2026-11-13T06:46:30.112Z"),
+        "heart_rate": diag(2332, 2, "2026-11-13T06:47:00Z", "2026-11-20T08:59:50Z", "2026-11-20T09:21:44.870Z",
+                           "2026-11-20T08:59:20Z", "2026-11-20T08:59:50Z", "2026-11-20T09:15:02.118Z",
+                           "2026-11-13T06:46:30.112Z"),
+    },
+)
+
+
+# ------------------------------------------------------------------ fields left out
+
+# Strava renames the run. The app ran out of time to ask for its energy and distance in this sync,
+# so the same uuid goes out without kcal and meters: unknown, not gone.
+EXERCISE_RENAMED = {**{k: v for k, v in EXERCISE.items() if k not in ("kcal", "meters")}, "title": "Evening run"}
+SYNC_1845 = android_health(
+    "2026-11-20T07:45:03.220Z", 1845,
+    totals=[DT_18, DT_19, DT_20_C],
+    records={"exercise": [EXERCISE_RENAMED]},
+    diagnostics={"exercise": diag(4, 1, "2026-11-14T08:10:00Z", "2026-11-19T17:05:00Z", "2026-11-20T07:38:15.730Z",
+                                  "2026-11-19T17:05:00Z", "2026-11-19T17:05:00Z", "2026-11-20T07:30:01.907Z",
+                                  "2026-11-12T16:31:04.875Z")},
+)
+
+# Screen Time: today and yesterday always carry slots, an older day only until they were delivered.
+SCREEN_DAY_18 = {
+    "date": "2026-11-18", "total_screen_time_minutes": 9,
+    "apps": [{"package": "org.mozilla.firefox", "name": "Firefox", "minutes": 9, "last_used": "2026-11-18T19:14:02.660Z"}],
+    "slot_minutes": 15,
+    "slots": [{"start": "2026-11-18T20:00:00+01:00", "minutes": 9.4,
+               "apps": [{"package": "org.mozilla.firefox", "minutes": 9.4}]}],
+}
+SCREEN_DAY_18_NO_SLOTS = {k: v for k, v in SCREEN_DAY_18.items() if k not in ("slot_minutes", "slots")}
+# The user moves the hour at which a day starts, and the use of the 17th now counts toward the 16th.
+SCREEN_DAY_17 = {
+    "date": "2026-11-17", "total_screen_time_minutes": 4,
+    "apps": [{"package": "com.whatsapp", "name": "WhatsApp", "minutes": 4, "last_used": "2026-11-18T01:12:40.300Z"}],
+    "slot_minutes": 15,
+    "slots": [{"start": "2026-11-18T02:00:00+01:00", "minutes": 4.6, "apps": [{"package": "com.whatsapp", "minutes": 4.6}]}],
+}
+SCREEN_DAY_17_UNUSED = {"date": "2026-11-17", "total_screen_time_minutes": 0, "apps": [], "slot_minutes": 15, "slots": []}
+SCREEN_DAY_20_LATER = {
+    "date": "2026-11-20", "total_screen_time_minutes": 19,
+    "apps": [{"package": "com.whatsapp", "name": "WhatsApp", "minutes": 11, "last_used": "2026-11-20T08:21:07.905Z"},
+             {"package": "org.mozilla.firefox", "name": "Firefox", "minutes": 8, "last_used": "2026-11-20T08:14:30.012Z"}],
+    "slot_minutes": 15,
+    "slots": [{"start": "2026-11-20T07:45:00+01:00", "minutes": 6.5,
+               "apps": [{"package": "com.whatsapp", "minutes": 6.2}, {"package": "org.mozilla.firefox", "minutes": 0.3}]},
+              {"start": "2026-11-20T09:00:00+01:00", "minutes": 13.1,
+               "apps": [{"package": "org.mozilla.firefox", "minutes": 8.0}, {"package": "com.whatsapp", "minutes": 5.1}]}],
+}
+
+
+def screen_time(timestamp: str, sequence: int, days: list[dict]) -> str:
+    return android_json({"timestamp": timestamp, "timezone": ZONE, "app_version": ANDROID_VERSION,
+                         "device": "Google Pixel 8", "source": "screen_time", "sequence": sequence,
+                         "screen_time": days})
+
+
+SCREEN_TIME_1848 = screen_time("2026-11-20T07:16:04.112Z", 1848,
+                               [SCREEN_DAY_20, SCREEN_DAY_19, SCREEN_DAY_18, SCREEN_DAY_17])
+SCREEN_TIME_1849 = screen_time("2026-11-20T08:31:02.845Z", 1849,
+                               [SCREEN_DAY_20_LATER, SCREEN_DAY_19, SCREEN_DAY_18_NO_SLOTS, SCREEN_DAY_17_UNUSED])
+
+
+# ------------------------------------------------------------------ a replay after a reinstall
+
+# The app is installed again three days after it deleted a night. Its counter starts at 1, and its
+# first sync reads the last days again.
+DT_22 = {"date": "2026-11-22", "steps": 8102, "distance_meters": 6033.9, "active_calories": 402.5,
+         "total_calories": 2260.8, "floors_climbed": 7.0}
+DT_23 = {"date": "2026-11-23", "steps": 10377, "distance_meters": 7790.2, "active_calories": 511.3,
+         "total_calories": 2402.6, "floors_climbed": 11.0}
+DT_24 = {"date": "2026-11-24", "steps": 902, "distance_meters": 668.4, "active_calories": 41.7,
+         "total_calories": 688.1}
+STEPS_24 = {"count": 902, "start_time": "2026-11-24T07:00:00Z", "end_time": "2026-11-24T08:00:00Z",
+            "uuid": "c7d21b5a-9e04-4f3a-8b16-0a5f3e9d7c42", "source": FITBIT}
+
+
+def new_install(sleep: list[dict]) -> str:
+    """The first sync of the new install, with the night it read again, if any."""
+    return android_health(
+        "2026-11-24T08:10:05.402Z", 1,
+        totals=[DT_22, DT_23, DT_24],
+        records={"steps": [STEPS_24], **({"sleep": sleep} if sleep else {})},
+        diagnostics={"steps": diag(88, 1, "2026-11-17T08:00:00Z", "2026-11-24T07:00:00Z", "2026-11-24T08:02:11.540Z",
+                                   "2026-11-24T07:00:00Z", "2026-11-24T07:00:00Z", "2026-11-17T08:10:05.402Z",
+                                   "2026-11-17T08:10:05.402Z")},
+    )
+
+
+NEW_INSTALL = new_install([])
+NEW_INSTALL_NIGHT_AGAIN = new_install([NIGHT_REVISED])  # Fitbit wrote the deleted night again
+NEW_INSTALL_NIGHT_HELD = new_install([NIGHT_FIRST])  # the night was never deleted, and is read again
+NEW_INSTALL_DELETES = android_health(
+    "2026-11-24T08:25:01.117Z", 2,
+    deleted=[{"type": "sleep", "uuid": REVISED_NIGHT}],
+)
+
+
+# ------------------------------------------------------------------ bodies no sender may write
+
+STEPS_SYNC = android_health(
+    "2026-11-20T07:15:02.481Z", 1842,
+    totals=[DT_18, DT_19, DT_20_A], records={"steps": [STEPS]},
+)
+RUN_SYNC = android_health(
+    "2026-11-20T07:15:02.481Z", 1842,
+    totals=[DT_18, DT_19, DT_20_A], records={"exercise": [EXERCISE]},
+)
+# The bytes EF BB BF in front of the body. The signature covers them.
+WITH_BOM = b"\xef\xbb\xbf" + STEPS_SYNC.encode("utf-8")
+# The title written in Latin-1 instead of UTF-8: one byte, 0xE9, that is not UTF-8.
+NOT_UTF8 = RUN_SYNC.encode("utf-8").replace("café".encode("utf-8"), "café".encode("latin-1"))
+NOT_A_NUMBER = [RUN_SYNC.replace('"kcal":612.4', '"kcal":' + word) for word in ("NaN", "Infinity", "-Infinity")]
+CUT_OFF = STEPS_SYNC[:STEPS_SYNC.index('"end_time"')]
+PROTOCOL_NULL = android_health(
+    "2026-11-20T07:15:02.481Z", 1842, extra={"protocol": None},
+    totals=[DT_18, DT_19, DT_20_A], records={"steps": [STEPS]},
+)
+
+
+# ------------------------------------------------------------------ another sender
+
+# Not a Life Dashboard app: a sender with a source of its own, under a name it controls. It writes
+# JSON its own way, here with spaces, and says which measure its heart rate variability is.
+OTHER_SOURCE = "com.example.healthapp"
+OTHER_STEPS = {"uuid": "b6f0c1de-52a7-4e0b-9c3d-7f1a2e4d8c90", "count": 950,
+               "start_time": "2026-11-20T09:00:00Z", "end_time": "2026-11-20T10:00:00Z", "source": "Example Band 2"}
+OTHER_HRV = {"uuid": "2a9d4f07-c1b3-4e56-a8f0-5d7e3b1c9a24", "heart_rate_variability_millis": 38.0,
+             "method": "sdnn", "time": "2026-11-20T03:40:00Z", "source": "Example Band 2"}
+# Without method, which such a sender may not leave out: nothing says which measure it is.
+OTHER_HRV_PLAIN = {k: v for k, v in OTHER_HRV.items() if k != "method"}
+OTHER_DAY = {"date": "2026-11-20", "steps": 4890}
+OTHER_SYNC = json.dumps({
+    "timestamp": "2026-11-20T10:05:00Z", "timezone": ZONE, "app_version": "0.4.2", "source": OTHER_SOURCE,
+    "sequence": 17, "daily_totals": [OTHER_DAY], "steps": [OTHER_STEPS],
+    "heart_rate_variability": [OTHER_HRV],
+}, ensure_ascii=False, allow_nan=False)
+OTHER_SYNC_NO_METHOD = OTHER_SYNC.replace('"method": "sdnn", ', "")
+assert OTHER_SYNC_NO_METHOD != OTHER_SYNC
+
+# A payload of an Android version before 1.18.0, which had no sequence yet.
+STEPS_BEFORE_SEQUENCE = {"count": 77, "start_time": "2026-11-20T07:00:00Z", "end_time": "2026-11-20T07:20:00Z",
+                         "uuid": "5d0e7a34-b8c1-4f62-9a07-e3c4d1f8b526", "source": FITBIT}
+NO_SEQUENCE = android_json({
+    "timestamp": "2026-11-20T07:20:44.090Z", "timezone": ZONE, "app_version": "1.17.0", "source": "health_connect",
+    "daily_totals": [DT_18, DT_19, DT_20_A], "steps": [STEPS_BEFORE_SEQUENCE],
+})
+
+
+# ------------------------------------------------------------------ heart rate variability
+
+# Android's figure is RMSSD and the iPhone's SDNN, under one key. A record can say which in
+# method; one that does not is read by the payload's source. What is stored is the record as it
+# arrived either way.
+HRV = {"heart_rate_variability_millis": 42.5, "time": "2026-11-20T03:10:00Z",
+       "uuid": "f3a8d2c6-4b17-4e90-8d5a-6c1e9b3f7a02", "source": FITBIT}
+HRV_NAMED = {"heart_rate_variability_millis": 47.1, "method": "rmssd", "time": "2026-11-20T03:15:00Z",
+             "uuid": "84e1b6f9-3c5d-4a27-b0e8-d2f7a4c19b53", "source": FITBIT}
+SYNC_HRV = android_health(
+    "2026-11-20T07:15:02.481Z", 1842,
+    totals=[DT_18, DT_19, DT_20_A],
+    records={"heart_rate_variability": [HRV, HRV_NAMED]},
+    diagnostics={"heart_rate_variability": diag(40, 2, "2026-11-13T23:10:00Z", "2026-11-20T03:15:00Z",
+                                                "2026-11-20T06:20:41.377Z", "2026-11-20T03:10:00Z",
+                                                "2026-11-20T03:15:00Z", "2026-11-20T06:46:30.112Z",
+                                                "2026-11-13T06:46:30.112Z")},
+)
+
+
 # ------------------------------------------------------------------ iOS records
 
 WATCH = "Alex’s Apple Watch"
@@ -503,6 +755,15 @@ IOS_SYNC_43 = ios_json({
     "source": "healthkit_ios", "sequence": 43,
     "daily_totals": [IOS_DT_18, IOS_DT_19, IOS_DT_20_LATER],
     "sleep": [IOS_SLEEP_LONGER],
+})
+
+IOS_HRV = {"heart_rate_variability_millis": 61.2, "source": WATCH, "time": "2026-11-20T03:12:00Z",
+           "uuid": "A6D0F3B8-2E5C-4179-9B4A-7C1E8D5F0B36"}
+IOS_SYNC_HRV = ios_json({
+    "timestamp": "2026-11-20T07:20:11Z", "timezone": ZONE, "app_version": IOS_VERSION,
+    "source": "healthkit_ios", "sequence": 42,
+    "daily_totals": [IOS_DT_18, IOS_DT_19, IOS_DT_20],
+    "heart_rate_variability": [IOS_HRV],
 })
 
 IOS_PING = ios_json({
@@ -604,13 +865,25 @@ def refused(body: str, signature: str | None, why: str) -> dict:
     return {"body": body, "signature": signature, "expect": {"status": 401, "signature": why}}
 
 
-def state(records: list[tuple[str, dict]] = (), days: list[tuple[str, dict]] = ()) -> dict:
-    """What a receiver holds after a case: records by type and uuid, days by key and date."""
-    out: dict = {"records": {}, "days": {}}
+def invalid(body: str | bytes, status: int) -> dict:
+    """A correctly signed body that no conforming sender writes. Bytes that are not UTF-8 cannot be a
+    JSON string, and a byte order mark would be easy to lose in one, so those go in body_base64."""
+    request = {"body_base64": base64.b64encode(body).decode("ascii")} if isinstance(body, bytes) else {"body": body}
+    return {**request, "signature": sign(SECRET, body), "valid": False,
+            "expect": {"status": status, "signature": "valid"}}
+
+
+def state(records: list[tuple[str, dict]] = (), days: list[tuple[str, dict]] = (),
+          buckets: list[tuple[str, dict]] = ()) -> dict:
+    """What a receiver holds after a case: records by type and uuid, days by key and date, buckets by
+    type and bucket_start."""
+    out: dict = {"records": {}, "days": {}, "buckets": {}}
     for kind, record in records:
         out["records"].setdefault(kind, {})[record["uuid"]] = record
     for kind, day in days:
         out["days"].setdefault(kind, {})[day["date"]] = day
+    for kind, bucket in buckets:
+        out["buckets"].setdefault(kind, {})[bucket["bucket_start"]] = bucket
     return out
 
 
@@ -673,6 +946,7 @@ CASES = [
     {
         "name": "ios-body-measurements",
         "level": "should",
+        "since": "1.1.0",
         "about": "Specification 1.1: an iOS sync with body_mass_index and waist_circumference, which the iPhone "
                  "app sends from 1.16.0, next to a steps record. A 1.1 receiver keeps them as records; a 1.0 "
                  "receiver still answers 2xx and keeps the steps (R4).",
@@ -854,6 +1128,176 @@ CASES = [
                        each("daily_totals", [DT_18, DT_19, DT_20_F])),
     },
     {
+        "name": "replay-after-reinstall",
+        "level": "should",
+        "since": "1.2.0",
+        "about": "3001 sends a night and 3002 deletes it. Three days later the app is installed again and its "
+                 "sequence starts at 1, so the sequence of the deletion no longer says anything. Then 3001 "
+                 "arrives again, replayed or late. A deletion keeps the timestamp of the payload that made it, "
+                 "and 3001 was built before it: the night stays deleted.",
+        "secret": SECRET,
+        "requests": [ok(NIGHT_3001), ok(NIGHT_DELETED_3002), ok(NEW_INSTALL), ok(NIGHT_3001)],
+        "state": state(each("steps", [STEPS_24]), each("daily_totals", [DT_19, DT_20_D, DT_21, DT_22, DT_23, DT_24])),
+    },
+    {
+        "name": "replay-after-new-install-deleted",
+        "level": "should",
+        "since": "1.2.0",
+        "about": "3001 sends a night. The app is installed again: payload 1 reads the night again and payload 2 "
+                 "deletes it. Then 3001 arrives again. Its sequence is higher than that of the deletion, but it "
+                 "comes from the old install, and it was built before the deletion: the night stays deleted.",
+        "secret": SECRET,
+        "requests": [ok(NIGHT_3001), ok(NEW_INSTALL_NIGHT_HELD), ok(NEW_INSTALL_DELETES), ok(NIGHT_3001)],
+        "state": state(each("steps", [STEPS_24]), each("daily_totals", [DT_19, DT_20_D, DT_21, DT_22, DT_23, DT_24])),
+    },
+    {
+        "name": "written-again-after-reinstall",
+        "level": "should",
+        "since": "1.2.0",
+        "about": "3001 sends a night and 3002 deletes it. Fitbit writes it again under the same uuid, and the "
+                 "first payload of a new install carries it. That payload was built after the deletion, so the "
+                 "night is stored again: a deletion does not retire a uuid across installs either.",
+        "secret": SECRET,
+        "requests": [ok(NIGHT_3001), ok(NIGHT_DELETED_3002), ok(NEW_INSTALL_NIGHT_AGAIN)],
+        "state": state(each("steps", [STEPS_24]) + each("sleep", [NIGHT_REVISED]),
+                       each("daily_totals", [DT_19, DT_20_D, DT_21, DT_22, DT_23, DT_24])),
+    },
+    {
+        "name": "android-heartbeat",
+        "level": "must",
+        "about": "After sync 1842, a heartbeat: what an Android phone with Receive switched on posts when a sync "
+                 "has nothing to send. It carries a writeback block and nothing to act on, and no sequence. "
+                 "Answer 2xx; what is stored stays as it was.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_1842), ok(HEARTBEAT)],
+        "state": state(SYNC_1842_RECORDS, each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "deletion-with-writeback",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "The deletion payload 2103 as the Receive address gets it, with a writeback block. A writeback "
+                 "block does not make a payload a heartbeat: a heartbeat has nothing to act on, and this "
+                 "payload has deleted_records. Apply them: the heart rate samples go.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_2101), ok(DELETION_2103_RECEIVE)],
+        "state": state(each("nutrition", [MEAL]), each("daily_totals", [DT_18, DT_19, DT_20_C])),
+    },
+    {
+        "name": "buckets-same-payload-twice",
+        "level": "must",
+        "about": "A sync with heart rate as one value per minute and steps as one per hour, which arrives twice "
+                 "with the same bytes. A receiver that stores buckets holds each window once: the heart rate "
+                 "buckets carry no complete, so applying the payload again would count their samples twice. "
+                 "Buckets have no uuid and are kept by type and bucket_start.",
+        "secret": SECRET,
+        "requests": [ok(BUCKETS_1846), ok(BUCKETS_1846)],
+        "state": state(days=each("daily_totals", [DT_18, DT_19, DT_20_E]),
+                       buckets=each("heart_rate", [HR_0858, HR_0859]) + each("steps", [STEPS_07, STEPS_08])),
+    },
+    {
+        "name": "buckets-combined-and-replaced",
+        "level": "must",
+        "about": "After sync 1846 a watch uploads late, and 1847 sends three windows again. The heart rate "
+                 "minute and the first steps hour come without complete: add them to the stored window "
+                 "(sample_count and total added, the smaller min, the larger max, avg weighted by "
+                 "sample_count, sources joined; the result is not complete). The second steps hour comes "
+                 "with complete: replace the stored window. Then 1846 arrives again and changes nothing.",
+        "secret": SECRET,
+        "requests": [ok(BUCKETS_1846), ok(BUCKETS_1847), ok(BUCKETS_1846)],
+        "state": state(days=each("daily_totals", [DT_18, DT_19, DT_20_F]),
+                       buckets=each("heart_rate", [HR_0858, HR_0859_BOTH])
+                       + each("steps", [STEPS_07_BOTH, STEPS_08_WHOLE])),
+    },
+    {
+        "name": "exercise-figures-left-out",
+        "level": "should",
+        "about": "After sync 1842, the run is renamed and 1845 sends it again under the same uuid, without kcal "
+                 "and meters: the app ran out of time to ask for them. A field that is missing from a newer "
+                 "copy means unknown, not removed: store the new copy and keep the stored kcal and meters.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_1842), ok(SYNC_1845)],
+        "state": state(each("steps", [STEPS]) + each("sleep", [SLEEP]) + each("heart_rate", [HR_1, HR_2])
+                       + each("exercise", [{**EXERCISE_RENAMED, "kcal": EXERCISE["kcal"], "meters": EXERCISE["meters"]}]),
+                       each("daily_totals", [DT_18, DT_19, DT_20_C])),
+    },
+    {
+        "name": "screen-time-day-without-slots",
+        "level": "should",
+        "about": "Two Screen Time payloads of four days. In the second, the day before yesterday comes "
+                 "without slots, because they were delivered before: a day without the slots key keeps the "
+                 "stored slots and their slot_minutes, and takes the rest from the arriving day. Today comes "
+                 "with more slots, which replace the stored ones as a whole. The oldest day comes with "
+                 "\"slots\": [], which is not a missing key: it had no use, and the stored slots go.",
+        "secret": SECRET,
+        "requests": [ok(SCREEN_TIME_1848), ok(SCREEN_TIME_1849)],
+        "state": state(days=each("screen_time", [SCREEN_DAY_20_LATER, SCREEN_DAY_19, SCREEN_DAY_18,
+                                                 SCREEN_DAY_17_UNUSED])),
+    },
+    {
+        "name": "payload-without-sequence",
+        "level": "must",
+        "about": "After sync 1843, a payload of an app version from before sequence existed. A missing sequence "
+                 "means unknown, not 0: the payload is not older than what is stored, and it is not dropped. "
+                 "Its record is stored and its days replace the stored ones.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_1843), ok(NO_SEQUENCE)],
+        "state": state(each("heart_rate", [HR_1, HR_2, HR_3]) + each("steps", [STEPS_BEFORE_SEQUENCE]),
+                       each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "another-sender",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "A payload from a sender that is not a Life Dashboard app: source is its own identifier, "
+                 "com.example.healthapp, and the JSON is written with spaces. A source a receiver does not "
+                 "know is not a reason to refuse: every source but screen_time is a health payload, stored "
+                 "like any other. Its heart rate variability says its method, as such a sender must.",
+        "secret": SECRET,
+        "requests": [ok(OTHER_SYNC)],
+        "state": state(each("steps", [OTHER_STEPS]) + each("heart_rate_variability", [OTHER_HRV]),
+                       each("daily_totals", [OTHER_DAY])),
+        "hrv": {OTHER_HRV["uuid"]: "sdnn"},
+    },
+    {
+        "name": "another-sender-hrv-without-method",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "The same payload without method on its heart rate variability, which a sender with a source "
+                 "of its own may not leave out. The record is stored as it arrived, and nothing says whether "
+                 "it is RMSSD or SDNN: keep it out of both series.",
+        "secret": SECRET,
+        "requests": [{**ok(OTHER_SYNC_NO_METHOD), "valid": False}],
+        "state": state(each("steps", [OTHER_STEPS]) + each("heart_rate_variability", [OTHER_HRV_PLAIN]),
+                       each("daily_totals", [OTHER_DAY])),
+        "hrv": {OTHER_HRV["uuid"]: "unknown"},
+    },
+    {
+        "name": "android-hrv-method",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "Heart rate variability from Android, one record without method and one that says rmssd. "
+                 "Android's figure is RMSSD and the iPhone's SDNN, two measures that do not belong in one "
+                 "series. A record without method is read by the payload's source: health_connect means "
+                 "rmssd. Both records are stored as they arrived; hrv says how each is read.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_HRV)],
+        "state": state(each("heart_rate_variability", [HRV, HRV_NAMED]),
+                       each("daily_totals", [DT_18, DT_19, DT_20_A])),
+        "hrv": {HRV["uuid"]: "rmssd", HRV_NAMED["uuid"]: "rmssd"},
+    },
+    {
+        "name": "ios-hrv-method",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "Heart rate variability from the iPhone without method: healthkit_ios means sdnn.",
+        "secret": SECRET,
+        "requests": [ok(IOS_SYNC_HRV)],
+        "state": state(each("heart_rate_variability", [IOS_HRV]),
+                       each("daily_totals", [IOS_DT_18, IOS_DT_19, IOS_DT_20])),
+        "hrv": {IOS_HRV["uuid"]: "sdnn"},
+    },
+    {
         "name": "protocol-1-1-accepted",
         "level": "must",
         "about": "A body with \"protocol\": \"1.1\" and fields a 1.0 receiver does not know. Major version 1: "
@@ -947,15 +1391,183 @@ CASES = [
                  "400 (transport.md), as the Home Assistant integration, the Stack and the reference receivers "
                  "do; this case checks that choice.",
         "secret": SECRET,
-        "requests": [{"body": "[" + ANDROID_PING + "]", "signature": sign(SECRET, "[" + ANDROID_PING + "]"),
-                      "expect": {"status": 400, "signature": "valid"}}],
+        "requests": [invalid("[" + ANDROID_PING + "]", 400)],
+        "state": state(),
+    },
+    {
+        "name": "protocol-null",
+        "level": "must",
+        "since": "1.2.0",
+        "about": "\"protocol\": null, which no sender writes. A receiver MUST read it as a body without "
+                 "protocol, so as 1.x: answer 2xx and store the payload.",
+        "secret": SECRET,
+        "requests": [invalid(PROTOCOL_NULL, 200)],
+        "state": state(each("steps", [STEPS]), each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "body-with-bom",
+        "level": "may",
+        "since": "1.2.0",
+        "about": "A body with a UTF-8 byte order mark (EF BB BF) in front, signed over all of its bytes, the "
+                 "mark included, and given in body_base64. A sender must not write one. A receiver MAY skip "
+                 "the mark and read the rest, "
+                 "as the reference receivers do; this case checks that choice. A receiver that does not skip "
+                 "it answers 400.",
+        "secret": SECRET,
+        "requests": [invalid(WITH_BOM, 200)],
+        "state": state(each("steps", [STEPS]), each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "body-not-utf8",
+        "level": "should",
+        "since": "1.2.0",
+        "about": "A correctly signed body with a byte that is not UTF-8: the exercise title in Latin-1. It is in "
+                 "body_base64, since such bytes cannot be a JSON string. A receiver MUST NOT store anything "
+                 "from it, also not with the byte replaced, and SHOULD answer 400.",
+        "secret": SECRET,
+        "requests": [invalid(NOT_UTF8, 400)],
+        "state": state(),
+    },
+    {
+        "name": "body-nan-or-infinity",
+        "level": "should",
+        "since": "1.2.0",
+        "about": "Three correctly signed bodies with NaN, Infinity and -Infinity where a number belongs. They "
+                 "are not JSON (RFC 8259), though some parsers take them: a receiver MUST NOT store anything "
+                 "from them and SHOULD answer 400.",
+        "secret": SECRET,
+        "requests": [invalid(body, 400) for body in NOT_A_NUMBER],
+        "state": state(),
+    },
+    {
+        "name": "body-cut-off",
+        "level": "should",
+        "since": "1.2.0",
+        "about": "A correctly signed body that stops halfway, so it is not JSON: nothing is stored, and a "
+                 "receiver SHOULD answer 400.",
+        "secret": SECRET,
+        "requests": [invalid(CUT_OFF, 400)],
         "state": state(),
     },
 ]
 
 
+# ------------------------------------------------------------------ sender cases
+
+ANDROID_TYPE = "application/json; charset=utf-8"
+IOS_TYPE = "application/json"
+
+
+def sent(name: str, about: str, body: str | bytes, failed: tuple[str, ...] = (), *, secret: str = SECRET,
+         signature: str | None = "", content_type: str = ANDROID_TYPE, url: str | None = None,
+         since: str | None = None, warned: tuple[str, ...] = ()) -> dict:
+    """One request a sender made, the checks of check_sender.py it fails and the ones that warn. No failed
+    check is a pass. signature "" means the right one; None means the request has no X-Signature."""
+    request: dict = {"body_base64": base64.b64encode(body).decode("ascii")} if isinstance(body, bytes) else {"body": body}
+    request["signature"] = sign(secret, body) if signature == "" else signature
+    request["content_type"] = content_type
+    if url:
+        request["url"] = url
+    case = {"name": name, "about": about, "secret": secret, "request": request,
+            "expect": {"verdict": "fail" if failed else "pass", "failed": list(failed), "warned": list(warned)}}
+    return {**case, "since": since} if since else case
+
+
+def changed(body: str, **fields: object) -> str:
+    """An Android body with top-level fields set, or left out when the value is ...."""
+    payload = {**json.loads(body), **fields}
+    return android_json({k: v for k, v in payload.items() if v is not ...})
+
+
+STEPS_NO_UUID = {k: v for k, v in STEPS.items() if k != "uuid"}
+STEPS_NO_ZONE = {**STEPS, "start_time": "2026-11-20T06:00:00"}
+
+SENDER_CASES = [
+    sent("android-sync", "A Health Connect sync as the Android app writes it.", SYNC_1842),
+    sent("ios-sync", "A sync as the iOS app writes it, with Content-Type application/json.", IOS_SYNC_42,
+         content_type=IOS_TYPE),
+    sent("android-screen-time", "A Screen Time payload. slots[].start carries the phone's offset; every other "
+         "time is UTC with Z.", SCREEN_TIME),
+    sent("android-test-ping", "A test ping: test true, no records, no sequence.", ANDROID_PING),
+    sent("ios-test-ping", "The iOS test ping.", IOS_PING, content_type=IOS_TYPE),
+    sent("heartbeat", "A heartbeat: a writeback block and nothing to act on. It needs no sequence.", HEARTBEAT),
+    sent("deletion", "A deletion payload: deleted_records and no records.", DELETION_2103),
+    sent("deletion-with-writeback", "A deletion payload with a writeback block. It is not a heartbeat, so it "
+         "carries sequence.", DELETION_2103_RECEIVE),
+    sent("backfill-empty-window", "The one payload of an empty backfill window.", BACKFILL_EMPTY),
+    sent("buckets", "A sync with buckets. A bucket has no uuid.", BUCKETS_1846),
+    sent("non-ascii-secret", "Signed with a secret outside ASCII, keyed as its UTF-8 bytes. It was typed by hand "
+         "and has 23 characters, which is worth a warning to the user.", ANDROID_PING,
+         secret=NON_ASCII_SECRET, warned=("secret",)),
+    sent("hex-secret-used-as-text", "Signed with a secret that looks like hex, used as its text.", ANDROID_PING,
+         secret=HEX_SECRET),
+    sent("plain-http-at-home", "Plain http to an address on the user's own network is allowed.", SYNC_1842,
+         url="http://192.168.1.10:8765/"),
+    sent("plain-http-to-the-internet", "Plain http to a public address. Allowed only when the user asked for "
+         "exactly that, which one request does not show: a warning.", SYNC_1842, warned=("url",),
+         url="http://203.0.113.7/life-dashboard"),
+    sent("another-sender", "A sender that is not a Life Dashboard app, with a source of its own and method on "
+         "its heart rate variability.", OTHER_SYNC, content_type=IOS_TYPE, since="1.2.0"),
+    sent("hrv-without-method-from-an-app", "The apps do not send method yet. A receiver reads it from their "
+         "source, so this passes with a warning.", SYNC_HRV, warned=("hrv-method",), since="1.2.0"),
+
+    sent("signature-wrong-secret", "Signed with another secret.", SYNC_1842, ("signature",),
+         signature=sign(OTHER_SECRET, SYNC_1842)),
+    sent("signature-missing", "No X-Signature, though the address has a secret.", SYNC_1842, ("signature",),
+         signature=None),
+    sent("signature-without-prefix", "The hex without sha256= in front.", ANDROID_PING, ("signature",),
+         signature=sign(SECRET, ANDROID_PING)[len("sha256="):]),
+    sent("signature-uppercase-hex", "The HMAC in uppercase hex.", ANDROID_PING, ("signature",),
+         signature="sha256=" + sign(SECRET, ANDROID_PING)[len("sha256="):].upper()),
+    sent("hex-secret-decoded", "The secret was hex-decoded into bytes before it was used as the key.",
+         ANDROID_PING, ("signature",), secret=HEX_SECRET, signature=HEX_DECODED_SIGNATURE),
+    sent("body-re-serialised", "Signed, then parsed and written again with other spacing: the signature is "
+         "over other bytes than the ones sent.", RESERIALISED, ("signature",), signature=sign(SECRET, SYNC_1842)),
+    sent("body-with-bom", "A UTF-8 byte order mark in front of the body, signed over all bytes.", WITH_BOM, ("bom",)),
+    sent("body-not-utf8", "A title written in Latin-1.", NOT_UTF8, ("utf-8",)),
+    sent("body-nan", "NaN where a number belongs.", NOT_A_NUMBER[0], ("json",)),
+    sent("body-is-an-array", "The payload wrapped in an array.", "[" + ANDROID_PING + "]", ("object",)),
+    sent("timestamp-missing", "No timestamp.", changed(SYNC_1843, timestamp=...), ("required",)),
+    sent("source-missing", "No source.", changed(SYNC_1843, source=...), ("required",)),
+    sent("source-not-an-identifier", "A source that is not a lowercase identifier.",
+         changed(SYNC_1843, source="My Health App"), ("source",)),
+    sent("screen-time-under-another-source", "Screen Time days in a payload whose source is not screen_time.",
+         changed(SCREEN_TIME, source="com.example.healthapp"), ("source",)),
+    sent("records-under-screen-time", "A steps record in a payload with source screen_time.",
+         changed(STEPS_SYNC, source="screen_time"), ("source",)),
+    sent("own-source-hrv-without-method", "A sender with a source of its own that leaves method out of its "
+         "heart rate variability.", OTHER_SYNC_NO_METHOD, ("hrv-method",), content_type=IOS_TYPE, since="1.2.0"),
+    sent("hrv-method-unknown", "A method that is neither rmssd nor sdnn.",
+         OTHER_SYNC.replace('"method": "sdnn"', '"method": "lnrmssd"'), ("hrv-method",), content_type=IOS_TYPE,
+         since="1.2.0"),
+    sent("timestamp-with-offset", "timestamp written with an offset instead of in UTC with Z.",
+         changed(SYNC_1843, timestamp="2026-11-20T08:30:01.907+01:00"), ("times",)),
+    sent("record-time-without-zone", "A start_time without Z.",
+         changed(STEPS_SYNC, steps=[STEPS_NO_ZONE]), ("times",)),
+    sent("record-without-uuid", "A steps record without uuid.", changed(STEPS_SYNC, steps=[STEPS_NO_UUID]), ("uuid",)),
+    sent("uuid-twice", "Two different records under one uuid in one payload.",
+         changed(STEPS_SYNC, steps=[STEPS, {**STEPS_OLD, "uuid": STEPS["uuid"]}]), ("unique-uuid",)),
+    sent("sequence-missing", "A sync without sequence.", changed(SYNC_1843, sequence=...), ("sequence",)),
+    sent("sequence-as-text", "sequence as a string.", changed(SYNC_1843, sequence="1843"), ("sequence",)),
+    sent("test-ping-with-records", "test true next to a steps record.",
+         changed(ANDROID_PING, steps=[STEPS]), ("test-ping",)),
+    sent("protocol-2", "A body that says protocol 2.0: not a 1.x body.", PROTOCOL_2, ("protocol",)),
+    sent("protocol-null", "\"protocol\": null instead of leaving the field out.", PROTOCOL_NULL, ("protocol",),
+         warned=("absent",)),
+    sent("deletion-without-type", "A deleted_records entry without type.",
+         changed(DELETION_2103, deleted_records=[{"uuid": HR_DELETED_RECORD}]), ("deletions",)),
+    sent("content-type-text", "Content-Type text/plain.", SYNC_1842, ("content-type",), content_type="text/plain"),
+    sent("count-as-text", "A steps count as a string. Only the schema catches it, so this case needs "
+         "jsonschema.", changed(STEPS_SYNC, steps=[{**STEPS, "count": "412"}]), ("schema",)),
+]
+
+
+def write(document: dict) -> str:
+    return json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+
+
 def build() -> str:
-    document = {
+    return write({
         "version": VECTORS_VERSION,
         "spec": SPEC_VERSION,
         "about": "Requests in the shape and bytes the Life Dashboard apps write, built by vectors/generate.py from "
@@ -964,25 +1576,34 @@ def build() -> str:
         "signature": "X-Signature = \"sha256=\" + lowercase hex(HMAC-SHA256(key = secret as UTF-8, "
                      "message = body as UTF-8))",
         "cases": CASES,
-    }
-    return json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    })
+
+
+def build_senders() -> str:
+    return write({
+        "version": SENDER_VECTORS_VERSION,
+        "spec": SPEC_VERSION,
+        "about": "Requests a sender could make, good and bad, built by vectors/generate.py. Each has the "
+                 "verdict of vectors/check_sender.py and the checks it fails. See vectors/README.md.",
+        "cases": SENDER_CASES,
+    })
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build vectors/payloads.json.")
-    parser.add_argument("--check", action="store_true", help="exit 1 when payloads.json differs from what this builds")
+    parser = argparse.ArgumentParser(description="Build vectors/payloads.json and vectors/senders.json.")
+    parser.add_argument("--check", action="store_true", help="exit 1 when a file differs from what this builds")
     args = parser.parse_args()
-    text = build()
-    if args.check:
-        current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-        if current != text:
-            print(f"{OUT.name} is not what generate.py builds. Run python3 vectors/generate.py and commit it.")
-            return 1
-        print(f"{OUT.name} matches generate.py.")
-        return 0
-    OUT.write_text(text, encoding="utf-8")
-    print(f"Wrote {OUT} with {len(CASES)} cases.")
-    return 0
+    stale = 0
+    for path, text, count in ((OUT, build(), len(CASES)), (SENDERS_OUT, build_senders(), len(SENDER_CASES))):
+        if not args.check:
+            path.write_text(text, encoding="utf-8")
+            print(f"Wrote {path} with {count} cases.")
+        elif path.exists() and path.read_text(encoding="utf-8") == text:
+            print(f"{path.name} matches generate.py.")
+        else:
+            print(f"{path.name} is not what generate.py builds. Run python3 vectors/generate.py and commit it.")
+            stale = 1
+    return stale
 
 
 if __name__ == "__main__":

@@ -31,10 +31,12 @@ jobs:
         with:
           python-version: "3.15"
       - run: pip install -r vectors/requirements.txt
-      - name: payloads.json is what generate.py builds
+      - name: payloads.json and senders.json are what generate.py builds
         run: python vectors/generate.py --check
       - name: Every payload vector validates against the schema
         run: python vectors/check_schema.py schema/payload.schema.json
+      - name: check_sender.py gives every sender vector its verdict, with the schema
+        run: python vectors/check_sender.py --vectors
       - name: The answer vectors are the bytes their README names
         run: sha256sum -c SHA256SUMS
         working-directory: vectors/answers
@@ -81,7 +83,7 @@ jobs:
         run: npm ci --no-audit --no-fund && npm run typecheck
 
   checker:
-    name: check_receiver.py against both reference receivers
+    name: check_receiver.py against both reference receivers, and check_sender.py
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -97,12 +99,36 @@ jobs:
         run: python vectors/check_receiver.py --level may --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db :memory:"
       - name: TypeScript receiver, every case, started by the checker
         run: python vectors/check_receiver.py --level may --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port}"
+      - name: Python receiver, every case with what it stores
+        run: >
+          python vectors/check_receiver.py --level may
+          --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db {dir}/receiver.db"
+          --state-command "python receivers/python/receiver.py --db {dir}/receiver.db --state"
+      - name: TypeScript receiver, every case with what it stores
+        run: >
+          python vectors/check_receiver.py --level may
+          --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port} --store {dir}/store.json"
+          --state-command "node receivers/typescript/receiver.ts --store {dir}/store.json --state"
       - name: TypeScript receiver started on its own, as in the example in vectors/README.md
         env:
           LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
         run: |
           node receivers/typescript/receiver.ts --host 127.0.0.1 --port 8765 &
           python vectors/check_receiver.py http://127.0.0.1:8765/ --wait 30 --level may
+      # Standard library only here: the schema check is skipped, every other check runs.
+      - name: check_sender.py against the sender vectors, without jsonschema
+        run: python vectors/check_sender.py --vectors
+      - name: check_sender.py on one captured request, as in vectors/README.md
+        env:
+          LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
+        run: |
+          python - <<'EOF'
+          import json
+          request = json.load(open("vectors/senders.json", encoding="utf-8"))["cases"][0]["request"]
+          open("body.json", "wb").write(request["body"].encode("utf-8"))
+          open("signature.txt", "w").write(request["signature"])
+          EOF
+          python vectors/check_sender.py --body body.json --signature "$(cat signature.txt)"
 
   lint:
     name: Workflows

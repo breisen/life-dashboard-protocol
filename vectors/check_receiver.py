@@ -7,14 +7,23 @@
 
 Every request of a case is posted with its exact bytes and headers. Checked: the status of each
 request (any 2xx where the case says 200, else exactly 401 or 400), and that no response carries
-what the app would take for a signed answer (R12). Not checked: what the receiver stores, because
-HTTP does not show it. Compare that with each case's "state" in the receiver's own tests, see
-vectors/README.md.
+what the app would take for a signed answer (R12). What the receiver stores does not show over
+HTTP, so it is checked only with --state-command; without it, compare each case's "state" in the
+receiver's own tests, see vectors/README.md.
 
 With a URL, the receiver runs already, with the secret given by --secret or LIFE_DASHBOARD_SECRET,
 and the cases signed with another secret are skipped. With --start, this script starts the
 receiver itself once for every secret the cases use, with LIFE_DASHBOARD_SECRET set to it and
 {port} in the command replaced by a free port, so every case runs.
+
+With --start and --state-command, the receiver is started fresh for every case, and after the
+case's requests the state command has to print what the receiver holds as JSON in the shape of
+the case's "state". {port} is replaced in it too, and {dir} in both commands by an empty directory
+made for that case. Only the parts the command prints are compared: records, days, buckets, hrv.
+
+    python3 vectors/check_receiver.py --level may \\
+        --start "python3 receiver.py --port {port} --db {dir}/r.db" \\
+        --state-command "python3 receiver.py --db {dir}/r.db --state"
 
 Standard library only, Python 3.11 or newer. Exit status: 0 when every case run passes, 1 when
 one fails, 2 when the receiver cannot be reached or started, or an option is wrong.
@@ -23,8 +32,11 @@ one fails, 2 when the receiver cannot be reached or started, or an option is wro
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
+import ipaddress
 import json
+import math
 import os
 import signal
 import socket
@@ -39,6 +51,10 @@ LEVELS = ["must", "should", "may"]
 LEVEL_NAMES = {"must": "MUST", "should": "MUST and SHOULD", "may": "MUST, SHOULD and MAY"}
 TIMEOUT = 10  # seconds: the apps give up after 10 without progress
 SECRET_ENV = "LIFE_DASHBOARD_SECRET"
+STATE_PARTS = ("records", "days", "buckets", "hrv")
+# The user's own network: private, loopback, link-local and unique-local addresses.
+OWN_NETWORK = [ipaddress.ip_network(net) for net in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10", "fc00::/7")]
 
 
 class SetupError(Exception):
@@ -59,7 +75,12 @@ def post(url: str, body: bytes, headers: dict[str, str]) -> tuple[int, dict[str,
         connection.close()
 
 
-def content_type(body: str) -> str:
+def wire(request: dict) -> bytes:
+    """The bytes on the wire: the body's UTF-8, or body_base64 decoded when the bytes are not UTF-8."""
+    return request["body"].encode("utf-8") if "body" in request else base64.b64decode(request["body_base64"])
+
+
+def content_type(body: bytes) -> str:
     """What the app that wrote this body sends: iOS without a charset, Android with one."""
     try:
         payload = json.loads(body)
@@ -94,11 +115,12 @@ def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool) -
     statuses, problems = [], []
     total = len(case["requests"])
     for number, request in enumerate(case["requests"], 1):
-        headers = {"Content-Type": content_type(request["body"]), **extra}
+        body = wire(request)
+        headers = {"Content-Type": content_type(body), **extra}
         if request["signature"] is not None:
             headers["X-Signature"] = request["signature"]
         try:
-            status, response_headers, answer = post(url, request["body"].encode("utf-8"), headers)
+            status, response_headers, answer = post(url, body, headers)
         except (OSError, http.client.HTTPException) as error:
             raise SetupError(f"request {number} of {case['name']}: no response ({type(error).__name__}: {error})")
         statuses.append(str(status))
@@ -112,20 +134,71 @@ def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool) -
     return statuses, problems
 
 
+def differences(expected: object, held: object, path: str = "state") -> list[str]:
+    """Where what the receiver holds differs from the case's state. Numbers may differ in the last digits."""
+    if isinstance(expected, dict) and isinstance(held, dict):
+        found = [f"{path}.{key} is missing" for key in expected.keys() - held.keys()]
+        found += [f"{path}.{key} should not be there" for key in held.keys() - expected.keys()]
+        for key in expected.keys() & held.keys():
+            found += differences(expected[key], held[key], f"{path}.{key}")
+        return sorted(found)
+    if isinstance(expected, list) and isinstance(held, list) and len(expected) == len(held):
+        return [d for index, pair in enumerate(zip(expected, held)) for d in differences(*pair, f"{path}[{index}]")]
+    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (expected, held))
+    if math.isclose(expected, held, rel_tol=1e-9) if numbers else expected == held and type(expected) is type(held):
+        return []
+    return [f"{path} is {json.dumps(held)[:60]}, expected {json.dumps(expected)[:60]}"]
+
+
+def state_problems(command: str, case: dict, env: dict[str, str]) -> list[str]:
+    """Runs the state command and compares the parts of the state it prints with the case."""
+    try:
+        done = subprocess.run(command, shell=True, env=env, capture_output=True, timeout=30)
+        held = json.loads(done.stdout)
+    except (subprocess.TimeoutExpired, ValueError) as error:
+        raise SetupError(f"the state command for {case['name']} printed no JSON ({type(error).__name__})")
+    if done.returncode != 0 or not isinstance(held, dict) or not set(held) & set(STATE_PARTS):
+        raise SetupError(f"the state command for {case['name']} exited with status {done.returncode} and printed "
+                         f"none of {', '.join(STATE_PARTS)}")
+    expected = {**case["state"], **({"hrv": case["hrv"]} if "hrv" in case else {})}
+    found = [d for part in STATE_PARTS if part in held and part in expected
+             for d in differences(expected[part], held[part], f"state.{part}")]
+    return found[:3] + ([f"and {len(found) - 3} more differences in the state"] if len(found) > 3 else [])
+
+
+def own_network(host: str) -> bool:
+    try:
+        return any(ipaddress.ip_address(host) in net for net in OWN_NETWORK)
+    except ValueError:
+        return host == "localhost" or host.endswith(".local")
+
+
 def wait_for(url: str, seconds: float, process: subprocess.Popen | None = None) -> None:
-    """Until the receiver accepts a connection: no request is made, so nothing is stored."""
+    """Until the receiver answers a GET with any status: a GET stores nothing. A connection that is
+    accepted is not enough, since a proxy in front, such as Docker's, accepts before the receiver
+    listens. A receiver that never answers a GET is taken as ready when the time is up and it
+    accepts connections."""
     parts = urlsplit(url)
     address = (parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80))
+    connection_class = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
     deadline = time.monotonic() + seconds
     while True:
         if process is not None and process.poll() is not None:
             raise SetupError(f"the receiver exited with status {process.returncode} before it listened")
+        connection = connection_class(*address, timeout=2)
         try:
-            socket.create_connection(address, timeout=1).close()
+            connection.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
+            connection.getresponse()
             return
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             if time.monotonic() >= deadline:
-                raise SetupError(f"nothing listens on {address[0]}:{address[1]} ({error})")
+                try:
+                    socket.create_connection(address, timeout=1).close()
+                    return
+                except OSError:
+                    raise SetupError(f"nothing listens on {address[0]}:{address[1]} ({error})")
+        finally:
+            connection.close()
         time.sleep(0.2)
 
 
@@ -170,7 +243,8 @@ def describe_state(state: dict) -> str:
 
 def list_cases(cases: list[dict], secrets: list[str]) -> None:
     width = max(len(case["name"]) for case in cases)
-    print(f"{'level':<7}{'case':<{width + 2}}{'secret':<8}{'statuses':<22}state after the last request (not checked here)")
+    print(f"{'level':<7}{'case':<{width + 2}}{'secret':<8}{'statuses':<22}state after the last request "
+          "(checked with --state-command)")
     for case in cases:
         statuses = " ".join(str(request["expect"]["status"]) for request in case["requests"])
         letter = chr(ord("A") + secrets.index(case["secret"]))
@@ -185,7 +259,8 @@ def list_cases(cases: list[dict], secrets: list[str]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Post the Life Dashboard Protocol payload vectors to a receiver and check the statuses.",
-        epilog="What a receiver stores is not visible over HTTP and is not checked: see vectors/README.md.",
+        epilog="What a receiver stores is not visible over HTTP: it is checked only with --state-command, "
+               "see vectors/README.md.",
     )
     parser.add_argument("url", nargs="?", help="the receiver's address, such as http://127.0.0.1:8765/. "
                         "With --start it may contain {port}, and defaults to http://127.0.0.1:{port}/")
@@ -195,6 +270,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", metavar="COMMAND",
                         help=f"start the receiver with this shell command once per secret, with ${SECRET_ENV} "
                         "set to it and {port} replaced by a free port, and stop it afterwards")
+    parser.add_argument("--state-command", metavar="COMMAND",
+                        help="with --start: start the receiver fresh for every case, run this shell command after "
+                        "the case's requests, and compare the JSON it prints with the case's state. {port} is "
+                        "replaced, and {dir} in both commands by an empty directory made for the case")
     parser.add_argument("--level", type=str.lower, choices=LEVELS, default="must",
                         help="run the cases up to this level: must (default), should adds the SHOULD cases, may all")
     parser.add_argument("--case", action="append", metavar="NAME", help="run only this case; can be repeated")
@@ -235,10 +314,15 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"--header {header!r} is not 'Name: value'")
         extra[name.strip()] = value.strip()
 
+    if args.state_command and not args.start:
+        parser.error("--state-command needs --start: the state of a case is that of a receiver started for it")
     if args.start:
         url_template = args.url or "http://127.0.0.1:{port}/"
         wait = 30.0 if args.wait is None else args.wait
-        runs = [(secret, [case for case in cases if case["secret"] == secret]) for secret in secrets]
+        if args.state_command:
+            runs = [(case["secret"], [case]) for case in cases]  # a fresh receiver for every case
+        else:
+            runs = [(secret, [case for case in cases if case["secret"] == secret]) for secret in secrets]
         runs = [(secret, selected) for secret, selected in runs if selected]
         skipped: list[dict] = []
     else:
@@ -262,16 +346,22 @@ def main(argv: list[str] | None = None) -> int:
     passed, failed, status_only = 0, 0, 0
     try:
         for secret, selected in runs:
-            process, log = None, None
+            process, log, folder = None, None, None
+            env = {**os.environ, SECRET_ENV: secret}
             if args.start:
                 port = free_port()
+                folder = tempfile.TemporaryDirectory()
+
+                def filled(command: str) -> str:
+                    return command.replace("{port}", str(port)).replace("{dir}", folder.name)
+
                 url = url_template.replace("{port}", str(port))
                 log = tempfile.TemporaryFile()
-                process = subprocess.Popen(args.start.replace("{port}", str(port)), shell=True,
-                                           env={**os.environ, SECRET_ENV: secret}, stdout=log,
+                process = subprocess.Popen(filled(args.start), shell=True, env=env, stdout=log,
                                            stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
-                print(f"\nStarted the receiver at {url} with secret {chr(ord('A') + secrets.index(secret))} "
-                      f"({plural(len(selected), 'case')})")
+                if not args.state_command:
+                    print(f"\nStarted the receiver at {url} with secret {chr(ord('A') + secrets.index(secret))} "
+                          f"({plural(len(selected), 'case')})")
             else:
                 url = url_template
                 print(f"\nReceiver at {url}")
@@ -280,7 +370,9 @@ def main(argv: list[str] | None = None) -> int:
                     wait_for(url, wait, process)
                 for case in selected:
                     statuses, problems = run_case(url, case, extra, args.signed_answer)
-                    if not any(request["expect"]["status"] != 200 for request in case["requests"]):
+                    if args.state_command:
+                        problems += state_problems(filled(args.state_command), case, env)
+                    elif not any(request["expect"]["status"] != 200 for request in case["requests"]):
                         status_only += 1
                     if problems:
                         failed += 1
@@ -299,6 +391,8 @@ def main(argv: list[str] | None = None) -> int:
                     stop(process)
                 if log is not None:
                     log.close()
+                if folder is not None:
+                    folder.cleanup()
     except SetupError as error:
         print(f"\nStopped: {error}")
         return 2
@@ -311,13 +405,22 @@ def main(argv: list[str] | None = None) -> int:
     if skipped:
         print("A skipped case needs a receiver started with its own secret (--list shows them): "
               "run again against one with --secret, or use --start to run every case.")
-    print("Checked: the status of every request" + (", not R12 (--signed-answer)." if args.signed_answer
-                                                     else ", and no signed-answer marks in a response (R12)."))
-    print("Not checked: what the receiver stores, which HTTP does not show."
-          + (f" {status_only} of the {passed + failed} cases run expect only 2xx: a receiver that accepts the "
-             "bodies passes them here, while the case is about what it stores, such as duplicates, deletions, "
-             "tombstones, late payloads, merged days or a test ping that stores nothing." if status_only else "")
-          + " Compare each case's state in your own tests, see vectors/README.md.")
+    print("Checked: the status of every request" + (", not R12 (--signed-answer)" if args.signed_answer
+                                                     else ", no signed-answer marks in a response (R12)")
+          + (", and what the receiver holds after every case, as the state command prints it."
+             if args.state_command else "."))
+    if not args.state_command:
+        print("Not checked: what the receiver stores, which HTTP does not show."
+              + (f" {status_only} of the {passed + failed} cases run expect only 2xx: a receiver that accepts the "
+                 "bodies passes them here, while the case is about what it stores, such as duplicates, deletions, "
+                 "tombstones, late payloads, merged days, buckets or a test ping that stores nothing."
+                 if status_only else "")
+              + " Compare each case's state in your own tests, or let --start with --state-command do it, "
+              "see vectors/README.md.")
+    host = urlsplit(url_template).hostname or ""
+    if not args.start and urlsplit(url_template).scheme == "http" and not own_network(host):
+        print(f"Note: {host} is reached over plain http and is not an address on the user's own network. "
+              "A receiver should be reachable over https (R26).")
     return 1 if failed else 0
 
 
