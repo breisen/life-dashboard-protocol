@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// Runs the JavaScript of the Node-RED flow and the n8n workflow against every request in
-// vectors/payloads.json, without Node-RED or n8n. Node.js 22 or newer, no packages.
+// A forwarder check: runs the JavaScript of the Node-RED flow and the n8n workflow against every
+// request in vectors/payloads.json and every body in vectors/malformed.json, without Node-RED or
+// n8n. Node.js 22 or newer, no packages.
 //
 //     node examples/check_examples.mjs
 //
-// It checks the status each example answers, that a verified payload is handed on as it
-// arrived, and that nothing is handed on from a refused request or a test ping. It also checks
-// that both files still ask their tool for the raw body. It does not start the tools: the
-// READMEs say how they were run against vectors/check_receiver.py.
+// Both examples are forwarders: they check a request, answer it and hand the payload on, and
+// store nothing. So this checks what binds a forwarder: the status each example answers, that a
+// verified payload is handed on as it arrived, and that nothing is handed on from a refused
+// request or a test ping. It also checks that both files still ask their tool for the raw body,
+// and that the Node-RED Debug node shows counts and never the payload. It says nothing about
+// storage, which is what a receiver is checked on. It does not start the tools: the READMEs say
+// how they were run against vectors/check_receiver.py.
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -17,6 +21,7 @@ import util from "node:util";
 const root = new URL("..", import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, root), "utf8"));
 const vectors = read("vectors/payloads.json");
+const malformed = read("vectors/malformed.json");
 const AsyncFunction = (async () => {}).constructor;
 
 // The bytes of a request. A vector whose body this script cannot read is skipped, not failed.
@@ -42,6 +47,10 @@ const verify = flow.find((node) => node.type === "function");
 assert.equal(httpIn.method, "post");
 assert.equal(httpIn.skipBodyParsing, true, 'the HTTP In node must have "Do not parse request body" on');
 assert.deepEqual(verify.libs, [{ var: "crypto", module: "crypto" }]);
+// The Debug sidebar is open to everyone who can open the editor: it gets the counts, not the health data.
+for (const debug of flow.filter((node) => node.type === "debug")) {
+    assert.equal(debug.complete, "counts", "a Debug node must show msg.counts, never the payload");
+}
 const nodeRedFunction = new Function("msg", "env", "node", "crypto", "util", "Buffer", verify.func);
 
 function nodeRed(secret, raw, signature) {
@@ -51,6 +60,10 @@ function nodeRed(secret, raw, signature) {
     const [onward, response] = nodeRedFunction(msg, { get: () => secret }, { error: (text) => errors.push(text) }, crypto, util, Buffer);
     assert.deepEqual(errors, []);
     assert.deepEqual(response.payload, {});
+    if (onward !== null) {
+        const counts = Object.fromEntries(Object.entries(onward.payload).filter(([, value]) => Array.isArray(value)).map(([key, value]) => [key, value.length]));
+        assert.deepEqual(onward.counts, counts);
+    }
     return { status: response.statusCode, onward: onward === null ? undefined : onward.payload };
 }
 
@@ -113,6 +126,22 @@ for (const example of [nodeRed, n8n]) {
     }
 }
 
+// The bodies no sender writes: a forwarder reads a body as strictly as a receiver does (R29, R39),
+// so it answers each with the same status and hands nothing on from one it refuses.
+let bodies = 0;
+for (const example of [nodeRed, n8n]) {
+    for (const [index, request] of malformed.requests.entries()) {
+        const where = `${example.name}, malformed.json body ${index}: ${request.about}`;
+        const raw = bytes(request);
+        const { status, onward } = await example(malformed.secret, raw, request.signature);
+        assert.equal(status, request.status, where);
+        const body = parsed(raw);
+        if (status === 200 && body.test !== true) assert.deepEqual(onward, body, `${where}: the payload is handed on as it arrived`);
+        else assert.equal(onward, undefined, `${where}: nothing is handed on`);
+        bodies += 1;
+    }
+}
+
 // Not in the vectors: a Node-RED that parsed the body, or has no secret, refuses instead of accepting.
 const sample = vectors.cases[0];
 const sampleRequest = sample.requests[0];
@@ -126,4 +155,4 @@ for (const [secret, payload] of [[sample.secret, JSON.parse(sampleRequest.body)]
 }
 
 for (const where of skipped) console.log(`skipped: ${where}`);
-console.log(`${requests} requests of ${vectors.cases.length} cases answered as the vectors say, by the Node-RED flow and the n8n workflow.`);
+console.log(`Forwarder check: ${requests} requests of ${vectors.cases.length} cases and ${bodies} malformed bodies answered as the vectors say and handed on as they arrived, by the Node-RED flow and the n8n workflow. Status only: a forwarder stores nothing.`);

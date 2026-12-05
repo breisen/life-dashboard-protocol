@@ -8,14 +8,17 @@
 Capture a request your sender made, the body exactly as it went over the wire and the value of its
 X-Signature header, and this script says what a receiver would trip over: a signature that is not
 over those bytes, a byte order mark, bytes that are not UTF-8, a body that is not one JSON object,
+a string that is not valid Unicode, a number that fits no double, nesting deeper than 32 levels,
 missing top-level fields, a source that is not an identifier or does not fit the payload, times
-that are not UTC with Z, a record without uuid or a uuid twice, a missing sequence, a test ping
-with records, a protocol that is not 1.x, heart rate variability without method from a sender
-with a source of its own. Each check names the rule it rests on in spec/README.md, S1 to S14.
+that are not in the one form of a time in UTC with Z, a record without uuid or a uuid twice, a
+sequence that is missing or not a whole number from 0 to 2^53 - 1, a test ping with records, a
+protocol that is not 1.x, and from a sender with a source of its own: heart rate variability
+without method and an exercise type that is not a canonical name. Each check names the rule it
+rests on in spec/README.md, S1 to S19.
 
 --request takes a JSON file with "body" (the body as a string) or "body_base64" (its bytes), and
 optionally "signature", "content_type", "url" and "secret". --content-type and --url add two
-checks: the Content-Type header, and plain http to an address outside the user's own network.
+checks: the Content-Type header, and plain http.
 
 A check ends in ok, fail, warn or skip. fail is a MUST of the specification that this request
 breaks. warn is something to look at: a SHOULD, or a MUST that one request cannot settle.
@@ -39,10 +42,11 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import sys
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -53,8 +57,26 @@ BOM = b"\xef\xbb\xbf"
 APP_SOURCES = ("health_connect", "healthkit_ios")  # the Life Dashboard apps
 HRV_METHODS = ("rmssd", "sdnn")
 SOURCE = re.compile(r"[a-z][a-z0-9_.-]{1,63}")
-UTC_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
-OFFSET_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)")
+MAX_SEQUENCE = 2 ** 53 - 1
+MAX_DEPTH = 32  # what a sender nests at most (S18); a receiver reads 64
+# The one form of a time (payload.md, Times): a subset of RFC 3339. The year and the day are checked next to it.
+TIME = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+                  r"(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])")
+# The canonical names of exercise-types.md, the one table a sender with a source of its own picks a type from (S19).
+EXERCISE_TYPES = frozenset("""
+    archery badminton barre baseball basketball biking biking_stationary boot_camp bowling boxing calisthenics
+    cardio_dance cooldown cricket cross_country_skiing cross_training curling dance_inspired_training dancing
+    downhill_skiing elliptical equestrian_sports exercise_class fencing fishing fitness_gaming football_american
+    football_australian frisbee_disc functional_strength_training golf guided_breathing gymnastics hand_cycling
+    handball high_intensity_interval_training hiking hockey hunting ice_hockey ice_skating jump_rope kickboxing
+    lacrosse martial_arts mind_and_body mixed_cardio mixed_metabolic_cardio_training other_workout paddling
+    paragliding pickleball pilates play preparation_and_recovery racquetball rock_climbing roller_hockey rowing
+    rowing_machine rugby running running_treadmill sailing scuba_diving skating skiing snow_sports snowboarding
+    snowshoeing soccer social_dance softball squash stair_climbing stair_climbing_machine step_training
+    strength_training stretching surfing swim_bike_run swimming swimming_open_water swimming_pool table_tennis
+    tai_chi tennis track_and_field traditional_strength_training transition volleyball walking water_fitness
+    water_polo water_sports weightlifting wheelchair wheelchair_run_pace wheelchair_walk_pace wrestling yoga
+""".split())
 # The keys that hold a time, wherever they are in a payload.
 TIME_KEYS = {"timestamp", "time", "start_time", "end_time", "session_end_time", "bucket_start", "bucket_end",
              "window_start", "window_end", "last_used"}
@@ -65,8 +87,8 @@ ACTED_ON = {"deleted_records", "deletions_unavailable", "records_outside_window"
 # Not walked for times: free-form, or the business of the signed answer.
 OPAQUE = {"_diagnostics", "writeback", "metadata"}
 LARGE = 10 * 1024 * 1024  # what a receiver should at least accept
-# The user's own network: private, loopback, link-local and unique-local addresses.
-OWN_NETWORK = [ipaddress.ip_network(net) for net in (
+# A private address: private, loopback, link-local and unique-local ranges, and .local names.
+PRIVATE = [ipaddress.ip_network(net) for net in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10", "fc00::/7")]
 
 
@@ -105,8 +127,24 @@ def check_signature(body: bytes, signature: str | None, secret: str | None) -> R
     return Result("signature", rule, "fail", hint)
 
 
+def depth(text: str) -> int:
+    """How many arrays and objects lie inside each other in a JSON text. A bracket in a string is text."""
+    level, deepest, in_string, escaped = 0, 0, False, False
+    for character in text:
+        if in_string:
+            in_string, escaped = escaped or character != '"', not escaped and character == "\\"
+        elif character == '"':
+            in_string = True
+        elif character in "[{":
+            level += 1
+            deepest = max(deepest, level)
+        elif character in "]}":
+            level -= 1
+    return deepest
+
+
 def parse(text: str) -> tuple[object, list[str]]:
-    """Strict JSON (RFC 8259), and the names that occur twice in one object."""
+    """Strict JSON (RFC 8259) as the protocol reads it (S1, S10), and the names that occur twice in one object."""
     twice: list[str] = []
 
     def pairs(items: list[tuple[str, object]]) -> dict:
@@ -117,7 +155,23 @@ def parse(text: str) -> tuple[object, list[str]]:
     def not_json(word: str) -> None:
         raise ValueError(f"{word} is not JSON")
 
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=not_json), twice
+    def finite(number: str) -> float:
+        if not math.isfinite(float(number)):
+            raise ValueError(f"the number {number[:24]}{'...' if len(number) > 24 else ''} fits no finite double")
+        return float(number)
+
+    def whole(number: str) -> int:
+        if len(number) > 300:  # past what a double holds, and past what int() reads without being asked
+            finite("1e" + str(len(number)))
+        return int(number)
+
+    payload = json.loads(text, object_pairs_hook=pairs, parse_constant=not_json, parse_float=finite, parse_int=whole)
+    try:
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"a string holds half a surrogate pair, \\u{ord(error.object[error.start]):04x}, which is "
+                         "not valid Unicode") from None
+    return payload, twice
 
 
 def is_heartbeat(payload: dict) -> bool:
@@ -126,10 +180,14 @@ def is_heartbeat(payload: dict) -> bool:
     return isinstance(payload.get("writeback"), dict) and not acted_on and payload.get("test") is not True
 
 
-def valid_instant(text: str) -> bool:
+def is_time(text: object, utc: bool) -> bool:
+    """Whether a value is a time in the one form of payload.md, Times, and with utc: written with Z."""
+    match = TIME.fullmatch(text) if isinstance(text, str) else None
+    if not match or match[1] == "0000" or (utc and match[6] != "Z"):
+        return False
     try:
-        datetime.fromisoformat(re.sub(r"\.\d+", "", text).replace("Z", "+00:00"))
-    except ValueError:
+        date(int(match[1]), int(match[2]), int(match[3]))
+    except ValueError:  # a day that month does not have
         return False
     return True
 
@@ -146,10 +204,9 @@ def time_problems(value: object, path: str = "", in_slots: bool = False) -> list
             if key in OPAQUE:
                 continue
             if key in TIME_KEYS or (key == "start" and in_slots):
-                pattern = OFFSET_TIME if key == "start" else UTC_TIME
-                if not (isinstance(item, str) and pattern.fullmatch(item) and valid_instant(item)):
+                if not is_time(item, utc=key != "start"):
                     wanted = "a time with Z or an offset" if key == "start" else "a time in UTC with Z"
-                    problems.append(f"{where} is {json.dumps(item)}, not {wanted}")
+                    problems.append(f"{where} is {json.dumps(item)}, not {wanted} in the form of payload.md, Times")
             else:
                 problems += time_problems(item, where, in_slots or key == "slots")
     return problems
@@ -182,15 +239,13 @@ def check_url(url: str) -> Result:
     if parts.scheme != "http" or not host:
         return Result("url", rule, "fail", f"{url} is not an http:// or https:// address")
     try:
-        address = ipaddress.ip_address(host)
+        private = any(ipaddress.ip_address(host) in net for net in PRIVATE)
     except ValueError:
-        if host == "localhost" or host.endswith(".local"):
-            return Result("url", rule, "ok", f"plain http to {host}, a name on the user's own network")
-        address = None
-    if address is not None and any(address in net for net in OWN_NETWORK):
-        return Result("url", rule, "ok", f"plain http to {host}, an address on the user's own network")
-    return Result("url", rule, "warn", f"plain http to {host}, outside the user's own network: only when the user "
-                  "asked for exactly that, and a sender warns before it sends")
+        private = host == "localhost" or host.endswith(".local")
+    # An address does not prove a network: 192.168.1.20 exists on every home, hotel and office network.
+    return Result("url", rule, "warn", f"plain http to {host}, {'a private' if private else 'a public'} address: only "
+                  "to an address the user entered or confirmed as http:// (S8), and held back while the phone is on "
+                  "another network than the one the user confirmed for it (S13). One request shows neither")
 
 
 def check_schema(payload: object, schema_path: Path | None) -> Result:
@@ -235,12 +290,20 @@ def check(body: bytes, signature: str | None, secret: str | None, *, content_typ
         out.append(Result("utf-8", "S1", "fail", f"byte {error.start + (len(BOM) if has_bom else 0)} is not UTF-8"))
         return out
     out.append(Result("utf-8", "S1", "ok", "UTF-8"))
+    levels = depth(text)
+    nesting = Result("nesting", "S18", "fail" if levels > MAX_DEPTH else "ok", f"arrays and objects nest {levels} levels "
+                     f"deep" + (f": a sender stays at {MAX_DEPTH} or below, and a receiver refuses a body with a 65th"
+                                if levels > MAX_DEPTH else ""))
     try:
         payload, twice = parse(text)
-    except (ValueError, RecursionError) as error:
-        out.append(Result("json", "S1, S10", "fail", f"not JSON (RFC 8259): {error}"))
+    except RecursionError:
+        out.append(nesting)
         return out
-    out.append(Result("json", "S1", "ok", "JSON"))
+    except ValueError as error:
+        out.append(Result("json", "S1, S10", "fail", f"not JSON as the protocol reads it (RFC 8259): {error}"))
+        return out
+    out.append(Result("json", "S1, S10", "ok", "JSON"))
+    out.append(nesting)
     if twice:
         out.append(Result("names", "S1", "warn", f"a name occurs twice in one object, and parsers differ on which "
                           f"value they keep: {some(twice)}"))
@@ -283,10 +346,11 @@ def check(body: bytes, signature: str | None, secret: str | None, *, content_typ
                           "a test ping: test true and no records"))
 
     sequence = payload.get("sequence")
-    if isinstance(sequence, int) and not isinstance(sequence, bool) and sequence >= 0:
+    if isinstance(sequence, int) and not isinstance(sequence, bool) and 0 <= sequence <= MAX_SEQUENCE:
         out.append(Result("sequence", "S4", "ok", f"sequence {sequence}"))
     elif "sequence" in payload:
-        out.append(Result("sequence", "S4", "fail", f"sequence is {json.dumps(sequence)}, not a JSON integer of 0 or more"))
+        out.append(Result("sequence", "S4", "fail", f"sequence is {json.dumps(sequence)[:40]}, not a whole number from 0 "
+                          f"to {MAX_SEQUENCE} written in digits only: a receiver reads it as no sequence"))
     elif ping or heartbeat:
         out.append(Result("sequence", "S4", "ok", "no sequence, as on a test ping and a heartbeat"))
     else:
@@ -295,7 +359,7 @@ def check(body: bytes, signature: str | None, secret: str | None, *, content_typ
 
     problems = time_problems(payload)
     out.append(Result("times", "S5", "fail" if problems else "ok", some(problems) if problems else
-                      "every time is an instant in UTC with Z"))
+                      "every time is an instant in UTC with Z, in the one form of a time"))
     problems = date_problems(payload)
     if problems:
         out.append(Result("dates", "payload.md, Conventions", "fail", some(problems)))
@@ -311,7 +375,9 @@ def check(body: bytes, signature: str | None, secret: str | None, *, content_typ
     out.append(Result("unique-uuid", "S3", "fail" if twice else "ok", f"the same uuid on more than one record: "
                       f"{some(twice)}. A receiver keeps one of them" if twice else "no uuid twice under one key"))
 
-    hrv = [(index, item) for key, index, item in found if key == "heart_rate_variability"]
+    # Records and buckets alike: a bucket of heart rate variability says its method too.
+    series = payload.get("heart_rate_variability")
+    hrv = [(index, item) for index, item in enumerate(series if isinstance(series, list) else []) if isinstance(item, dict)]
     if hrv:
         wrong = [f"heart_rate_variability[{index}]" for index, item in hrv
                  if "method" in item and item["method"] not in HRV_METHODS]
@@ -321,12 +387,21 @@ def check(body: bytes, signature: str | None, secret: str | None, *, content_typ
                               f"method is not rmssd or sdnn on {some(wrong)}"))
         elif none and source not in APP_SOURCES:
             out.append(Result("hrv-method", "S12", "fail", f"no method on {some(none)}: a sender with a source of its "
-                              "own says whether its figure is rmssd or sdnn"))
+                              "own says whether its figure is rmssd or sdnn, on a record and on a bucket"))
         elif none:
             out.append(Result("hrv-method", "S17", "warn", f"no method on {some(none)}: a receiver reads it from "
                               f"source {source}"))
         else:
-            out.append(Result("hrv-method", "S12, S17", "ok", "method on every heart rate variability record"))
+            out.append(Result("hrv-method", "S12, S17", "ok", "method on every heart rate variability record and bucket"))
+
+    # The apps send a platform's own value, which a receiver reads by their source. Another sender has no such table.
+    exercises = [(key, index, item) for key, index, item in found if key in ("exercise", "planned_exercise") and "type" in item]
+    if exercises and isinstance(source, str) and source not in APP_SOURCES:
+        odd = [f"{key}[{index}].type {json.dumps(item['type'])[:40]}" for key, index, item in exercises
+               if not (isinstance(item["type"], str) and item["type"] in EXERCISE_TYPES)]
+        out.append(Result("exercise-type", "S19", "fail" if odd else "ok", f"not a canonical name of exercise-types.md: "
+                          f"{some(odd)}. A sender with a source of its own sends one, other_workout when none fits, and "
+                          "never a platform's number" if odd else f"a canonical name on every exercise ({len(exercises)})"))
 
     if "deleted_records" in payload:
         entries = payload["deleted_records"] if isinstance(payload["deleted_records"], list) else [None]

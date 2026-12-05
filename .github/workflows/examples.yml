@@ -1,6 +1,8 @@
 name: Examples
 
-# The JavaScript inside the Node-RED flow and the n8n workflow, against the vectors.
+# A forwarder check: the JavaScript inside the Node-RED flow and the n8n workflow, against the
+# vectors. Both examples check a request and hand the payload on, and store nothing, so this
+# checks statuses and what is handed on. It says nothing about storage.
 on:
   push:
     branches: [main]
@@ -8,6 +10,7 @@ on:
     paths:
       - "examples/**"
       - "vectors/payloads.json"
+      - "vectors/malformed.json"
       - ".github/workflows/examples.yml"
 
 permissions:
@@ -19,7 +22,7 @@ concurrency:
 
 jobs:
   examples:
-    name: Node-RED flow and n8n workflow against the vectors
+    name: "Forwarder check: Node-RED flow and n8n workflow against the vectors, status only"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

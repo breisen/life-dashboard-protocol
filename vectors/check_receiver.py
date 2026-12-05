@@ -5,11 +5,15 @@
     python3 vectors/check_receiver.py --start "node receiver.ts --port {port}"
     python3 vectors/check_receiver.py --list --level may
 
-Every request of a case is posted with its exact bytes and headers. Checked: the status of each
-request (any 2xx where the case says 200, else exactly 401 or 400), and that no response carries
-what the app would take for a signed answer (R12). What the receiver stores does not show over
-HTTP, so it is checked only with --state-command; without it, compare each case's "state" in the
-receiver's own tests, see vectors/README.md.
+Every request of a case is posted with its exact bytes and headers. Checked: that every request
+gets a response (R39), the status of each (any 2xx where the case says 200, else exactly 401 or
+400), and that no response carries what the app would take for a signed answer (R12).
+
+A run checks status only, or status and storage, and says which in its first and its last lines.
+What a receiver stores does not show over HTTP, so it is checked only with --state-command. Most
+cases differ in what is held afterwards, not in the status: a run on status only does not show
+that a receiver conforms, and a forwarder that stores nothing passes it. Only a run on status and
+storage in which every MUST case passes ends with the line that says so.
 
 With a URL, the receiver runs already, with the secret given by --secret or LIFE_DASHBOARD_SECRET,
 and the cases signed with another secret are skipped. With --start, this script starts the
@@ -26,7 +30,8 @@ made for that case. Only the parts the command prints are compared: records, day
         --state-command "python3 receiver.py --db {dir}/r.db --state"
 
 Standard library only, Python 3.11 or newer. Exit status: 0 when every case run passes, 1 when
-one fails, 2 when the receiver cannot be reached or started, or an option is wrong.
+one fails, 2 when the receiver cannot be reached or started, or an option is wrong. The exit
+status says what passed of what was checked; the last lines say what that was.
 """
 
 from __future__ import annotations
@@ -52,8 +57,8 @@ LEVEL_NAMES = {"must": "MUST", "should": "MUST and SHOULD", "may": "MUST, SHOULD
 TIMEOUT = 10  # seconds: the apps give up after 10 without progress
 SECRET_ENV = "LIFE_DASHBOARD_SECRET"
 STATE_PARTS = ("records", "days", "buckets", "hrv")
-# The user's own network: private, loopback, link-local and unique-local addresses.
-OWN_NETWORK = [ipaddress.ip_network(net) for net in (
+# A private address: private, loopback, link-local and unique-local ranges, and .local names.
+PRIVATE = [ipaddress.ip_network(net) for net in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10", "fc00::/7")]
 
 
@@ -110,8 +115,10 @@ def status_matches(expected: int, status: int) -> bool:
     return 200 <= status < 300 if expected == 200 else status == expected
 
 
-def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool) -> tuple[list[str], list[str]]:
-    """The statuses seen and the problems found. Raises SetupError when the receiver does not answer."""
+def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool, answered: list[bool]) -> tuple[list[str], list[str]]:
+    """The statuses seen and the problems found. answered holds whether this receiver answered a request
+    before: one that never did cannot be reached, which raises SetupError, and one that did and now
+    does not has failed the request (R39)."""
     statuses, problems = [], []
     total = len(case["requests"])
     for number, request in enumerate(case["requests"], 1):
@@ -122,7 +129,13 @@ def run_case(url: str, case: dict, extra: dict[str, str], signed_answer: bool) -
         try:
             status, response_headers, answer = post(url, body, headers)
         except (OSError, http.client.HTTPException) as error:
-            raise SetupError(f"request {number} of {case['name']}: no response ({type(error).__name__}: {error})")
+            if not answered[0]:
+                raise SetupError(f"request {number} of {case['name']}: no response ({type(error).__name__}: {error})")
+            statuses.append("none")
+            problems.append(f"request {number} of {total}: no response ({type(error).__name__}). Every request gets an "
+                            "HTTP status, whatever its body holds (R39)")
+            continue
+        answered[0] = True
         statuses.append(str(status))
         expected = request["expect"]["status"]
         if not status_matches(expected, status):
@@ -166,9 +179,9 @@ def state_problems(command: str, case: dict, env: dict[str, str]) -> list[str]:
     return found[:3] + ([f"and {len(found) - 3} more differences in the state"] if len(found) > 3 else [])
 
 
-def own_network(host: str) -> bool:
+def private_address(host: str) -> bool:
     try:
-        return any(ipaddress.ip_address(host) in net for net in OWN_NETWORK)
+        return any(ipaddress.ip_address(host) in net for net in PRIVATE)
     except ValueError:
         return host == "localhost" or host.endswith(".local")
 
@@ -258,9 +271,10 @@ def list_cases(cases: list[dict], secrets: list[str]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Post the Life Dashboard Protocol payload vectors to a receiver and check the statuses.",
-        epilog="What a receiver stores is not visible over HTTP: it is checked only with --state-command, "
-               "see vectors/README.md.",
+        description="Post the Life Dashboard Protocol payload vectors to a receiver and check the statuses, and "
+                    "with --state-command what it stores.",
+        epilog="What a receiver stores is not visible over HTTP: it is checked only with --state-command. A run "
+               "on status only does not show that a receiver conforms, see vectors/README.md.",
     )
     parser.add_argument("url", nargs="?", help="the receiver's address, such as http://127.0.0.1:8765/. "
                         "With --start it may contain {port}, and defaults to http://127.0.0.1:{port}/")
@@ -340,10 +354,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("no selected case is signed with that secret: start the receiver with a secret "
                          "the cases use, --list shows them")
 
+    checking = "status and storage" if args.state_command else "status only"
     print(f"Life Dashboard Protocol {vectors['spec']}, payload vectors version {vectors['version']}, "
           f"{LEVEL_NAMES[args.level]} cases")
+    print(f"Checking: {checking}" + ("" if args.state_command else
+                                      ". What the receiver stores is not checked: that takes --start and --state-command"))
     width = max(len(case["name"]) for case in cases)
-    passed, failed, status_only = 0, 0, 0
+    passed, failed, status_only, must_failed = 0, 0, 0, 0
     try:
         for secret, selected in runs:
             process, log, folder = None, None, None
@@ -365,17 +382,20 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 url = url_template
                 print(f"\nReceiver at {url}")
+            answered = [False]
             try:
                 if wait or process is not None:
                     wait_for(url, wait, process)
+                    answered[0] = True
                 for case in selected:
-                    statuses, problems = run_case(url, case, extra, args.signed_answer)
+                    statuses, problems = run_case(url, case, extra, args.signed_answer, answered)
                     if args.state_command:
                         problems += state_problems(filled(args.state_command), case, env)
                     elif not any(request["expect"]["status"] != 200 for request in case["requests"]):
                         status_only += 1
                     if problems:
                         failed += 1
+                        must_failed += case["level"] == "must"
                         print(f"FAIL  {case['level']:<7}{case['name']:<{width + 2}}{problems[0]}")
                         for problem in problems[1:]:
                             print(f"      {'':<7}{'':<{width + 2}}{problem}")
@@ -405,21 +425,32 @@ def main(argv: list[str] | None = None) -> int:
     if skipped:
         print("A skipped case needs a receiver started with its own secret (--list shows them): "
               "run again against one with --secret, or use --start to run every case.")
-    print("Checked: the status of every request" + (", not R12 (--signed-answer)" if args.signed_answer
-                                                     else ", no signed-answer marks in a response (R12)")
+    print(f"Checked: {checking}. That every request got a response (R39), the status of every request"
+          + (", not R12 (--signed-answer)" if args.signed_answer else ", no signed-answer marks in a response (R12)")
           + (", and what the receiver holds after every case, as the state command prints it."
              if args.state_command else "."))
+    # Every MUST case ran: no --case, and with a state command each case gets a receiver with its own secret.
+    every_must = not args.case and not skipped
     if not args.state_command:
         print("Not checked: what the receiver stores, which HTTP does not show."
               + (f" {status_only} of the {passed + failed} cases run expect only 2xx: a receiver that accepts the "
                  "bodies passes them here, while the case is about what it stores, such as duplicates, deletions, "
                  "tombstones, late payloads, merged days, buckets or a test ping that stores nothing."
-                 if status_only else "")
-              + " Compare each case's state in your own tests, or let --start with --state-command do it, "
-              "see vectors/README.md.")
+                 if status_only else ""))
+        print("Result: status only. This run does not show that the receiver passes the MUST cases, and gives no "
+              "right to say that it speaks the Life Dashboard Protocol: a forwarder that stores nothing passes it "
+              "too. Run with --start and --state-command for status and storage, see vectors/README.md.")
+    elif must_failed or not every_must:
+        print("Result: status and storage. " + (f"{plural(must_failed, 'MUST case')} failed." if must_failed else
+                                                "Not every MUST case ran, so this run does not show that the "
+                                                "receiver passes them: run without --case."))
+    else:
+        print("Result: status and storage. This receiver passes the MUST cases of the Life Dashboard Protocol "
+              f"{vectors['spec']} vectors, on the status of every response and on what it stores."
+              + (f" {plural(failed, 'case')} above the MUST level failed." if failed else ""))
     host = urlsplit(url_template).hostname or ""
-    if not args.start and urlsplit(url_template).scheme == "http" and not own_network(host):
-        print(f"Note: {host} is reached over plain http and is not an address on the user's own network. "
+    if not args.start and urlsplit(url_template).scheme == "http" and not private_address(host):
+        print(f"Note: {host} is reached over plain http and is not a private address. "
               "A receiver should be reachable over https (R26).")
     return 1 if failed else 0
 

@@ -30,6 +30,7 @@ from receiver import MAX_BODY, Receiver, Store
 VECTORS_DIR = Path(__file__).resolve().parents[2] / "vectors"
 CASES = json.loads((VECTORS_DIR / "payloads.json").read_text("utf-8"))["cases"]
 EXCHANGES = json.loads((VECTORS_DIR / "answers" / "exchanges.json").read_text("utf-8"))["cases"]
+MALFORMED = json.loads((VECTORS_DIR / "malformed.json").read_text("utf-8"))
 
 
 @contextlib.contextmanager
@@ -68,8 +69,8 @@ def test_vector(case: dict, tmp_path: Path) -> None:
         for index, request in enumerate(case["requests"]):
             assert post(port, request) == request["expect"]["status"], f"request {index}"
     assert store.state() == case["state"]
-    if "hrv" in case:  # the method each heart rate variability record is read with, which the state does not show
-        assert {record["uuid"]: method for method, series in store.hrv().items() for record in series} == case["hrv"]
+    if "hrv" in case:  # the method each heart rate variability record or bucket is read with, which the state does not show
+        assert {value.get("uuid", value.get("bucket_start")): method for method, series in store.hrv().items() for value in series} == case["hrv"]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
@@ -152,6 +153,90 @@ def test_a_database_of_an_earlier_version_still_opens(tmp_path: Path) -> None:
     for request in case["requests"]:
         store.apply(json.loads(request["body"]), wire(request))
     assert store.state() == case["state"]
+
+
+def test_a_database_of_version_1_2_still_opens(tmp_path: Path) -> None:
+    """Version 1.2 kept the timestamp of a deletion and of the highest sequence as seconds in a column at.
+    They are read as the nanoseconds this version keeps, and the deletion still holds."""
+    path = str(tmp_path / "receiver.db")
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE records (type TEXT, uuid TEXT, seq INTEGER, data TEXT, sender TEXT, PRIMARY KEY (type, uuid));
+        CREATE TABLE days (key TEXT, date TEXT, seq INTEGER, data TEXT, sender TEXT, PRIMARY KEY (key, date));
+        CREATE TABLE deleted (type TEXT, uuid TEXT, seq INTEGER, at REAL, PRIMARY KEY (type, uuid));
+        CREATE TABLE buckets (type TEXT, start TEXT, data TEXT, PRIMARY KEY (type, start));
+        CREATE TABLE applied (body TEXT PRIMARY KEY);
+        CREATE TABLE highest (seq INTEGER, at REAL);
+        INSERT INTO buckets VALUES ('steps', '2026-11-20T07:00:00Z', '{"bucket_start": "2026-11-20T07:00:00Z", "total": 5.0}');
+    """)
+    # The meal of the case deletion, deleted by sync 2102 before a reinstall, and the first payload after it.
+    sync_2101, sync_2102 = (json.loads(request["body"]) for request in CASE["deletion"]["requests"][:2])
+    deleted, began = receiver.instant(sync_2102["timestamp"]), receiver.instant("2026-11-24T08:10:05.402Z")
+    old.execute("INSERT INTO deleted VALUES ('nutrition', ?, NULL, ?)", (sync_2101["nutrition"][0]["uuid"], deleted / 1e9))
+    old.execute("INSERT INTO highest VALUES (1, ?)", (began / 1e9,))
+    old.commit()
+    old.close()
+    store = Store(path)
+    assert store.db.execute("SELECT seq, built, began FROM highest").fetchall() == [(1, str(began), None)]
+    assert store.db.execute("SELECT built FROM deleted").fetchall() == [(str(deleted),)]
+    request = CASE["deletion"]["requests"][0]  # sync 2101, built a quarter of an hour before the deletion
+    store.apply(json.loads(request["body"]), wire(request))
+    assert "nutrition" not in store.state()["records"]
+    assert store.state()["buckets"] == {"steps": {"2026-11-20T07:00:00Z": {"bucket_start": "2026-11-20T07:00:00Z", "total": 5.0}}}
+    Store(path)  # and it opens a second time
+
+
+def test_every_body_gets_an_answer(tmp_path: Path) -> None:
+    """vectors/malformed.json: a few hundred bodies that no sender writes, posted to one receiver. Every
+    one gets the status the file says, never a closed connection, and the receiver still answers
+    afterwards (R39)."""
+    ping = CASE["android-test-ping"]["requests"][0]
+    with running(MALFORMED["secret"], Store(str(tmp_path / "receiver.db"))) as port:
+        for index, request in enumerate(MALFORMED["requests"]):
+            assert post(port, request) == request["status"], f"body {index}: {request['about']}"
+        assert post(port, ping) == 200
+
+
+def test_a_fault_while_storing_is_answered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """Should storing a payload ever fail, the request still gets a status: 500, which the app tries again."""
+    def fail(self: Store, payload: dict, body: bytes) -> None:
+        raise RuntimeError("the disk is full")
+    monkeypatch.setattr(Store, "apply", fail)
+    with running(SECRET, Store(str(tmp_path / "receiver.db"))) as port:
+        assert post(port, CASE["android-sync"]["requests"][0]) == 500
+        assert post(port, CASE["android-test-ping"]["requests"][0]) == 200
+    assert "the disk is full" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("text", "nanoseconds"), [
+    ("2026-12-01T06:12:00Z", 1796105520_000000000),
+    ("2026-12-01T06:12:00.5Z", 1796105520_500000000),
+    ("2026-12-01T06:12:00.203417559Z", 1796105520_203417559),
+    ("2026-12-01T07:12:00+01:00", 1796105520_000000000),
+    ("2026-11-30T22:12:00.5-08:00", 1796105520_500000000),
+    ("2026-12-01T06:12:00-00:00", 1796105520_000000000),
+    ("1970-01-01T00:00:00Z", 0),
+    ("1969-12-31T23:59:59.999999999Z", -1),
+    ("0001-01-01T00:00:00Z", -62135596800_000000000),
+    ("9999-12-31T23:59:59.999999999-23:59", 253402387139_999999999),
+    ("2024-02-29T00:00:00Z", 1709164800_000000000),
+    ("2026-12-01T06:12:00", None), ("2026-12-01 06:12:00Z", None), ("2026-12-01t06:12:00z", None),
+    ("2026-12-01T06:12Z", None), ("2026-12-01", None), ("20261201T061200Z", None),
+    ("2026-12-01T06:12:00+0100", None), ("2026-12-01T06:12:00+01", None), ("2026-12-01T06:12:00.Z", None),
+    ("2026-12-01T06:12:00,5Z", None), ("2026-12-01T06:12:00.2034175591Z", None), ("2026-12-01T06:12:60Z", None),
+    ("2026-12-01T24:00:00Z", None), ("2026-02-30T06:12:00Z", None), ("2023-02-29T06:12:00Z", None),
+    ("0000-01-01T00:00:00Z", None), ("2026-12-01T06:12:00+24:00", None), ("2026-12-01T06:12:00+01:60", None),
+    (" 2026-12-01T06:12:00Z", None), ("2026-12-01T06:12:00Z\n", None), ("\uff12026-12-01T06:12:00Z", None),
+    ("1796105520", None), (1796105520, None), (None, None),
+])
+def test_a_time_is_read_by_the_one_grammar(text: object, nanoseconds: int | None) -> None:
+    """payload.md, Times: the same table as in the TypeScript test, so both receivers read a time alike."""
+    assert receiver.instant(text) == nanoseconds
+
+
+def test_a_sequence_is_a_whole_number_from_0_to_2_53_minus_1() -> None:
+    assert [receiver.sequence(value) for value in (0, 1842, 1842.0, 2 ** 53 - 1)] == [0, 1842, 1842, 2 ** 53 - 1]
+    assert all(receiver.sequence(value) is None for value in (-1, 1842.5, 2 ** 53, 1e300, "1842", True, None, [1842]))
 
 
 def test_state_option_prints_the_state(tmp_path: Path) -> None:

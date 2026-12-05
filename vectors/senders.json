@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "spec": "1.2.0",
   "about": "Requests a sender could make, good and bad, built by vectors/generate.py. Each has the verdict of vectors/check_sender.py and the checks it fails. See vectors/README.md.",
   "cases": [
@@ -187,7 +187,7 @@
     },
     {
       "name": "plain-http-at-home",
-      "about": "Plain http to an address on the user's own network is allowed.",
+      "about": "Plain http to a private address. An address does not prove a network: the same one exists on every home, hotel and office network. Plain http goes only to an address the user entered or confirmed as http://, and is held back off the network the user confirmed for it. One request shows neither: a warning.",
       "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
       "request": {
         "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}],\"sleep\":[{\"session_end_time\":\"2026-11-20T06:12:00Z\",\"duration_seconds\":27720,\"uuid\":\"75efaf66-a70d-4f27-b6a8-ef6d529d4cbf\",\"source\":\"com.fitbit.FitbitMobile\",\"stages\":[{\"stage\":\"light\",\"start_time\":\"2026-11-19T22:30:00Z\",\"end_time\":\"2026-11-19T23:10:00Z\",\"duration_seconds\":2400},{\"stage\":\"deep\",\"start_time\":\"2026-11-19T23:10:00Z\",\"end_time\":\"2026-11-20T00:40:00Z\",\"duration_seconds\":5400},{\"stage\":\"light\",\"start_time\":\"2026-11-20T00:40:00Z\",\"end_time\":\"2026-11-20T02:55:00Z\",\"duration_seconds\":8100},{\"stage\":\"rem\",\"start_time\":\"2026-11-20T02:55:00Z\",\"end_time\":\"2026-11-20T03:40:00Z\",\"duration_seconds\":2700},{\"stage\":\"awake\",\"start_time\":\"2026-11-20T03:40:00Z\",\"end_time\":\"2026-11-20T03:50:00Z\",\"duration_seconds\":600},{\"stage\":\"light\",\"start_time\":\"2026-11-20T03:50:00Z\",\"end_time\":\"2026-11-20T05:20:00Z\",\"duration_seconds\":5400},{\"stage\":\"rem\",\"start_time\":\"2026-11-20T05:20:00Z\",\"end_time\":\"2026-11-20T06:12:00Z\",\"duration_seconds\":3120}]}],\"heart_rate\":[{\"bpm\":61,\"time\":\"2026-11-20T06:58:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157880000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":64,\"time\":\"2026-11-20T06:59:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157940000\",\"source\":\"com.fitbit.FitbitMobile\"}],\"exercise\":[{\"type\":\"56\",\"name\":\"running\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"duration_seconds\":3300,\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"source\":\"com.strava\",\"kcal\":612.4,\"meters\":10240.0}],\"_diagnostics\":{\"steps\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":96,\"raw_min_time\":\"2026-11-13T07:00:00Z\",\"raw_max_time\":\"2026-11-20T06:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":1,\"min_time\":\"2026-11-20T06:00:00Z\",\"max_time\":\"2026-11-20T06:00:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"sleep\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":7,\"raw_min_time\":\"2026-11-13T22:41:00Z\",\"raw_max_time\":\"2026-11-19T22:30:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":1,\"min_time\":\"2026-11-19T22:30:00Z\",\"max_time\":\"2026-11-19T22:30:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"heart_rate\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":2210,\"raw_min_time\":\"2026-11-13T06:47:00Z\",\"raw_max_time\":\"2026-11-20T06:59:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":2,\"min_time\":\"2026-11-20T06:58:00Z\",\"max_time\":\"2026-11-20T06:59:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"exercise\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":4,\"raw_min_time\":\"2026-11-14T08:10:00Z\",\"raw_max_time\":\"2026-11-19T17:05:00Z\",\"raw_latest_modified_time\":\"2026-11-19T18:02:51.020Z\",\"filtered_record_count\":1,\"min_time\":\"2026-11-19T17:05:00Z\",\"max_time\":\"2026-11-19T17:05:00Z\",\"last_sync\":\"2026-11-19T16:31:04.875Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-12T16:31:04.875Z\",\"lookback_gap_from\":null}}}",
@@ -198,12 +198,14 @@
       "expect": {
         "verdict": "pass",
         "failed": [],
-        "warned": []
+        "warned": [
+          "url"
+        ]
       }
     },
     {
       "name": "plain-http-to-the-internet",
-      "about": "Plain http to a public address. Allowed only when the user asked for exactly that, which one request does not show: a warning.",
+      "about": "Plain http to a public address: the same warning.",
       "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
       "request": {
         "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}],\"sleep\":[{\"session_end_time\":\"2026-11-20T06:12:00Z\",\"duration_seconds\":27720,\"uuid\":\"75efaf66-a70d-4f27-b6a8-ef6d529d4cbf\",\"source\":\"com.fitbit.FitbitMobile\",\"stages\":[{\"stage\":\"light\",\"start_time\":\"2026-11-19T22:30:00Z\",\"end_time\":\"2026-11-19T23:10:00Z\",\"duration_seconds\":2400},{\"stage\":\"deep\",\"start_time\":\"2026-11-19T23:10:00Z\",\"end_time\":\"2026-11-20T00:40:00Z\",\"duration_seconds\":5400},{\"stage\":\"light\",\"start_time\":\"2026-11-20T00:40:00Z\",\"end_time\":\"2026-11-20T02:55:00Z\",\"duration_seconds\":8100},{\"stage\":\"rem\",\"start_time\":\"2026-11-20T02:55:00Z\",\"end_time\":\"2026-11-20T03:40:00Z\",\"duration_seconds\":2700},{\"stage\":\"awake\",\"start_time\":\"2026-11-20T03:40:00Z\",\"end_time\":\"2026-11-20T03:50:00Z\",\"duration_seconds\":600},{\"stage\":\"light\",\"start_time\":\"2026-11-20T03:50:00Z\",\"end_time\":\"2026-11-20T05:20:00Z\",\"duration_seconds\":5400},{\"stage\":\"rem\",\"start_time\":\"2026-11-20T05:20:00Z\",\"end_time\":\"2026-11-20T06:12:00Z\",\"duration_seconds\":3120}]}],\"heart_rate\":[{\"bpm\":61,\"time\":\"2026-11-20T06:58:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157880000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":64,\"time\":\"2026-11-20T06:59:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157940000\",\"source\":\"com.fitbit.FitbitMobile\"}],\"exercise\":[{\"type\":\"56\",\"name\":\"running\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"duration_seconds\":3300,\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"source\":\"com.strava\",\"kcal\":612.4,\"meters\":10240.0}],\"_diagnostics\":{\"steps\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":96,\"raw_min_time\":\"2026-11-13T07:00:00Z\",\"raw_max_time\":\"2026-11-20T06:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":1,\"min_time\":\"2026-11-20T06:00:00Z\",\"max_time\":\"2026-11-20T06:00:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"sleep\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":7,\"raw_min_time\":\"2026-11-13T22:41:00Z\",\"raw_max_time\":\"2026-11-19T22:30:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":1,\"min_time\":\"2026-11-19T22:30:00Z\",\"max_time\":\"2026-11-19T22:30:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"heart_rate\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":2210,\"raw_min_time\":\"2026-11-13T06:47:00Z\",\"raw_max_time\":\"2026-11-20T06:59:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":2,\"min_time\":\"2026-11-20T06:58:00Z\",\"max_time\":\"2026-11-20T06:59:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"exercise\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":4,\"raw_min_time\":\"2026-11-14T08:10:00Z\",\"raw_max_time\":\"2026-11-19T17:05:00Z\",\"raw_latest_modified_time\":\"2026-11-19T18:02:51.020Z\",\"filtered_record_count\":1,\"min_time\":\"2026-11-19T17:05:00Z\",\"max_time\":\"2026-11-19T17:05:00Z\",\"last_sync\":\"2026-11-19T16:31:04.875Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-12T16:31:04.875Z\",\"lookback_gap_from\":null}}}",
@@ -252,6 +254,104 @@
         ]
       },
       "since": "1.2.0"
+    },
+    {
+      "name": "hrv-bucket-without-method-from-an-app",
+      "about": "The same for a bucket of heart rate variability from an app.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"heart_rate_variability\":[{\"bucket_start\":\"2026-11-20T03:00:00Z\",\"bucket_end\":\"2026-11-20T03:15:00Z\",\"sample_count\":2,\"avg\":44.8,\"min\":42.5,\"max\":47.1,\"sources\":[\"com.fitbit.FitbitMobile\"]}],\"_resolutions\":{\"heart_rate_variability\":\"15m\"},\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"_diagnostics\":{\"heart_rate_variability\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":40,\"raw_min_time\":\"2026-11-13T23:10:00Z\",\"raw_max_time\":\"2026-11-20T03:15:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":2,\"min_time\":\"2026-11-20T03:10:00Z\",\"max_time\":\"2026-11-20T03:15:00Z\",\"last_sync\":\"2026-11-20T06:46:30.112Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null}}}",
+        "signature": "sha256=e6b926e4758762b41b6ebb5fc1436a72e37df36b39823d4feb222ed9df94ecce",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": [
+          "hrv-method"
+        ]
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "another-sender-hrv-buckets",
+      "about": "A sender with a source of its own that says the method of its heart rate variability on a bucket.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"heart_rate_variability\": [{\"bucket_start\": \"2026-11-20T03:30:00Z\", \"bucket_end\": \"2026-11-20T03:45:00Z\", \"sample_count\": 3, \"avg\": 38.4, \"min\": 35.0, \"max\": 42.1, \"method\": \"sdnn\"}], \"_resolutions\": {\"heart_rate_variability\": \"15m\"}}",
+        "signature": "sha256=3d60f5dc357dc1a44e2038856bdd2d22a6fdd3a0b31118a25680f4a3e76f1bdc",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "another-sender-exercise",
+      "about": "A run from a sender with a source of its own, with a canonical name as its type.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"daily_totals\": [{\"date\": \"2026-11-20\", \"steps\": 4890}], \"exercise\": [{\"uuid\": \"7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92\", \"type\": \"running\", \"start_time\": \"2026-11-20T06:10:00Z\", \"end_time\": \"2026-11-20T06:40:00Z\", \"duration_seconds\": 1800, \"kcal\": 301.5, \"meters\": 5020.0, \"source\": \"Example Band 2\"}]}",
+        "signature": "sha256=56af00e86136f32f9ddbaa96a4321c90d6ebdd91d141795fdf0b5b363edf6794",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "another-sender-exercise-other-workout",
+      "about": "An activity no canonical name fits: other_workout, and what the sender knows more under a key it controls.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"daily_totals\": [{\"date\": \"2026-11-20\", \"steps\": 4890}], \"exercise\": [{\"uuid\": \"7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92\", \"type\": \"other_workout\", \"start_time\": \"2026-11-20T06:10:00Z\", \"end_time\": \"2026-11-20T06:40:00Z\", \"duration_seconds\": 1800, \"kcal\": 301.5, \"meters\": 5020.0, \"source\": \"Example Band 2\", \"com.example.healthapp.activity\": \"plogging\"}]}",
+        "signature": "sha256=61df5bc23f8fbbc378d066e27a5811d6a82d71b8f8e363859a592dd180fafd0a",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "nesting-32-levels",
+      "about": "Arrays 31 deep inside the body's object: level 32, the deepest a sender nests.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}],\"deep\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+        "signature": "sha256=6f007c911fe8c64fa026e3f84faa11c0fc30630fa2f578daac6852ed94cc23b5",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "timestamp-fraction-9-digits",
+      "about": "A fraction of 9 digits, the most a time has.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:30:01.907118306Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1843,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1530,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"heart_rate\":[{\"bpm\":61,\"time\":\"2026-11-20T06:58:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157880000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":64,\"time\":\"2026-11-20T06:59:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157940000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":66,\"time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795158000000\",\"source\":\"com.fitbit.FitbitMobile\"}],\"_diagnostics\":{\"steps\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":97,\"raw_min_time\":\"2026-11-13T07:00:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"sleep\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":7,\"raw_min_time\":\"2026-11-13T22:41:00Z\",\"raw_max_time\":\"2026-11-19T22:30:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"heart_rate\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":2211,\"raw_min_time\":\"2026-11-13T06:47:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:16:40.006Z\",\"filtered_record_count\":3,\"min_time\":\"2026-11-20T06:58:00Z\",\"max_time\":\"2026-11-20T07:00:00Z\",\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"exercise\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":4,\"raw_min_time\":\"2026-11-14T08:10:00Z\",\"raw_max_time\":\"2026-11-19T17:05:00Z\",\"raw_latest_modified_time\":\"2026-11-19T18:02:51.020Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-12T16:31:04.875Z\",\"lookback_gap_from\":null}}}",
+        "signature": "sha256=e41648fa77155a6a2cf9ec0eb2a5654fb89fb0b2933c4c7c88d0d86858101064",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "pass",
+        "failed": [],
+        "warned": []
+      },
+      "since": "1.3.0"
     },
     {
       "name": "signature-wrong-secret",
@@ -545,6 +645,132 @@
       "since": "1.2.0"
     },
     {
+      "name": "own-source-hrv-bucket-without-method",
+      "about": "A sender with a source of its own that leaves method out of a bucket of heart rate variability.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"heart_rate_variability\": [{\"bucket_start\": \"2026-11-20T03:30:00Z\", \"bucket_end\": \"2026-11-20T03:45:00Z\", \"sample_count\": 3, \"avg\": 38.4, \"min\": 35.0, \"max\": 42.1}], \"_resolutions\": {\"heart_rate_variability\": \"15m\"}}",
+        "signature": "sha256=60a0851a8b16cdb572a2c889e9bc4530e69ce961e9eca4aa48b41bacf9e84268",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "hrv-method"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "own-source-exercise-code",
+      "about": "A sender with a source of its own that sends Health Connect's number as the type of an exercise. The number has that meaning only from health_connect.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"daily_totals\": [{\"date\": \"2026-11-20\", \"steps\": 4890}], \"exercise\": [{\"uuid\": \"7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92\", \"type\": \"56\", \"start_time\": \"2026-11-20T06:10:00Z\", \"end_time\": \"2026-11-20T06:40:00Z\", \"duration_seconds\": 1800, \"kcal\": 301.5, \"meters\": 5020.0, \"source\": \"Example Band 2\", \"name\": \"running\"}]}",
+        "signature": "sha256=8dc0d6c377df6a4b8d98acb93919ff9ca7daf15eebd5b9989e04193b52429433",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "exercise-type"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "own-source-exercise-iphone-value",
+      "about": "The iPhone's hiit, which is not a canonical name: that is high_intensity_interval_training.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"daily_totals\": [{\"date\": \"2026-11-20\", \"steps\": 4890}], \"exercise\": [{\"uuid\": \"7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92\", \"type\": \"hiit\", \"start_time\": \"2026-11-20T06:10:00Z\", \"end_time\": \"2026-11-20T06:40:00Z\", \"duration_seconds\": 1800, \"kcal\": 301.5, \"meters\": 5020.0, \"source\": \"Example Band 2\"}]}",
+        "signature": "sha256=3707005744d49d032e1b3a45b3fe0eb0b61733fe8331e8e6b284ab6d6e889faa",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "exercise-type"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "own-source-exercise-own-word",
+      "about": "A word of the sender's own as the type of an exercise.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\": \"2026-11-20T10:05:00Z\", \"timezone\": \"Europe/Amsterdam\", \"app_version\": \"0.4.2\", \"source\": \"com.example.healthapp\", \"sequence\": 17, \"daily_totals\": [{\"date\": \"2026-11-20\", \"steps\": 4890}], \"exercise\": [{\"uuid\": \"7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92\", \"type\": \"jogging\", \"start_time\": \"2026-11-20T06:10:00Z\", \"end_time\": \"2026-11-20T06:40:00Z\", \"duration_seconds\": 1800, \"kcal\": 301.5, \"meters\": 5020.0, \"source\": \"Example Band 2\"}]}",
+        "signature": "sha256=8b6d3327f05d4ae596b8e52ae29fa1a91e05ce1e301932e614a496ccfd5bdcd3",
+        "content_type": "application/json"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "exercise-type"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "nesting-33-levels",
+      "about": "Arrays 32 deep inside the body's object: level 33, one more than a sender nests.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-11-20T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}],\"deep\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+        "signature": "sha256=e1e7074a6bcf4d20d971b5b2067c15a5f5673008c94bb36f8f51b9782532e9d5",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "nesting"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "body-lone-surrogate",
+      "about": "Half a surrogate pair in a string, written as an escape.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"exercise\":[{\"type\":\"56\",\"name\":\"running\",\"title\":\"Evening run \\ud83c\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"duration_seconds\":3300,\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"source\":\"com.strava\",\"kcal\":612.4,\"meters\":10240.0}]}",
+        "signature": "sha256=cbbc030b4df245c33a6e4d731b94478133514d5ac76955e554b6b024e3abdec2",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "json"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "body-number-beyond-a-double",
+      "about": "1e400 where a number belongs: no finite double holds it.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"exercise\":[{\"type\":\"56\",\"name\":\"running\",\"title\":\"Evening run past the café\",\"start_time\":\"2026-11-19T17:05:00Z\",\"end_time\":\"2026-11-19T18:00:00Z\",\"duration_seconds\":3300,\"uuid\":\"c2a91f4e-6b0d-4d83-a7e5-15f8b9c3d260\",\"source\":\"com.strava\",\"kcal\":1e400,\"meters\":10240.0}]}",
+        "signature": "sha256=6498cd4f385510f3218efc48fa6be76ebeb261f1a46556d0a7d1c37b44c9878b",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "json"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
       "name": "timestamp-with-offset",
       "about": "timestamp written with an offset instead of in UTC with Z.",
       "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
@@ -560,6 +786,78 @@
         ],
         "warned": []
       }
+    },
+    {
+      "name": "timestamp-lowercase",
+      "about": "timestamp with a lower case t and z.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20t07:30:01.907z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1843,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1530,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"heart_rate\":[{\"bpm\":61,\"time\":\"2026-11-20T06:58:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157880000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":64,\"time\":\"2026-11-20T06:59:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157940000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":66,\"time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795158000000\",\"source\":\"com.fitbit.FitbitMobile\"}],\"_diagnostics\":{\"steps\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":97,\"raw_min_time\":\"2026-11-13T07:00:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"sleep\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":7,\"raw_min_time\":\"2026-11-13T22:41:00Z\",\"raw_max_time\":\"2026-11-19T22:30:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"heart_rate\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":2211,\"raw_min_time\":\"2026-11-13T06:47:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:16:40.006Z\",\"filtered_record_count\":3,\"min_time\":\"2026-11-20T06:58:00Z\",\"max_time\":\"2026-11-20T07:00:00Z\",\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"exercise\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":4,\"raw_min_time\":\"2026-11-14T08:10:00Z\",\"raw_max_time\":\"2026-11-19T17:05:00Z\",\"raw_latest_modified_time\":\"2026-11-19T18:02:51.020Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-12T16:31:04.875Z\",\"lookback_gap_from\":null}}}",
+        "signature": "sha256=6e4ff7d2c6d76719b8aea87b881981f5de834316edec6de5c7eaae3413690838",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "times"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "timestamp-with-a-space",
+      "about": "timestamp with a space where the T belongs.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20 07:30:01.907Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1843,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1530,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"heart_rate\":[{\"bpm\":61,\"time\":\"2026-11-20T06:58:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157880000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":64,\"time\":\"2026-11-20T06:59:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157940000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":66,\"time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795158000000\",\"source\":\"com.fitbit.FitbitMobile\"}],\"_diagnostics\":{\"steps\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":97,\"raw_min_time\":\"2026-11-13T07:00:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"sleep\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":7,\"raw_min_time\":\"2026-11-13T22:41:00Z\",\"raw_max_time\":\"2026-11-19T22:30:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"heart_rate\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":2211,\"raw_min_time\":\"2026-11-13T06:47:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:16:40.006Z\",\"filtered_record_count\":3,\"min_time\":\"2026-11-20T06:58:00Z\",\"max_time\":\"2026-11-20T07:00:00Z\",\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"exercise\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":4,\"raw_min_time\":\"2026-11-14T08:10:00Z\",\"raw_max_time\":\"2026-11-19T17:05:00Z\",\"raw_latest_modified_time\":\"2026-11-19T18:02:51.020Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-12T16:31:04.875Z\",\"lookback_gap_from\":null}}}",
+        "signature": "sha256=2445ef04116b5f6b05e6128677de05eef6997a9c9e4cfa98fe229b04c4813a1a",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "times"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "timestamp-fraction-10-digits",
+      "about": "timestamp with a fraction of 10 digits.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:30:01.9071183061Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1843,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1530,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"heart_rate\":[{\"bpm\":61,\"time\":\"2026-11-20T06:58:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157880000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":64,\"time\":\"2026-11-20T06:59:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795157940000\",\"source\":\"com.fitbit.FitbitMobile\"},{\"bpm\":66,\"time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"708a76cb-45d3-45ea-9f8b-26d6d55d2692#1795158000000\",\"source\":\"com.fitbit.FitbitMobile\"}],\"_diagnostics\":{\"steps\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":97,\"raw_min_time\":\"2026-11-13T07:00:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:01:12.904Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"sleep\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":7,\"raw_min_time\":\"2026-11-13T22:41:00Z\",\"raw_max_time\":\"2026-11-19T22:30:00Z\",\"raw_latest_modified_time\":\"2026-11-20T06:20:41.377Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"heart_rate\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":2211,\"raw_min_time\":\"2026-11-13T06:47:00Z\",\"raw_max_time\":\"2026-11-20T07:00:00Z\",\"raw_latest_modified_time\":\"2026-11-20T07:16:40.006Z\",\"filtered_record_count\":3,\"min_time\":\"2026-11-20T06:58:00Z\",\"max_time\":\"2026-11-20T07:00:00Z\",\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-13T06:46:30.112Z\",\"lookback_gap_from\":null},\"exercise\":{\"permission_granted\":true,\"page_count\":1,\"raw_record_count\":4,\"raw_min_time\":\"2026-11-14T08:10:00Z\",\"raw_max_time\":\"2026-11-19T17:05:00Z\",\"raw_latest_modified_time\":\"2026-11-19T18:02:51.020Z\",\"filtered_record_count\":0,\"min_time\":null,\"max_time\":null,\"last_sync\":\"2026-11-20T07:15:02.481Z\",\"error\":null,\"own_records_skipped\":0,\"read_from\":\"2026-11-12T16:31:04.875Z\",\"lookback_gap_from\":null}}}",
+        "signature": "sha256=bbdaa9aeb443fc62f2d6c2c6f3ec9d30655ad4d6a68ab849ee4e2fedbbdb1a41",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "times"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "record-time-on-a-day-that-does-not-exist",
+      "about": "A start_time on 30 February.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:15:02.481Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1842,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1204,\"distance_meters\":911.6,\"active_calories\":58.2,\"total_calories\":702.9,\"floors_climbed\":1.0}],\"steps\":[{\"count\":412,\"start_time\":\"2026-02-30T06:00:00Z\",\"end_time\":\"2026-11-20T07:00:00Z\",\"uuid\":\"eb52b2c4-e3f7-49f3-8f92-34ca86640305\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=0cd1c54bd3889de4ed6e1c9a260aa99ee0509165ca85f7669597f713d8d4d342",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "times"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
     },
     {
       "name": "record-time-without-zone",
@@ -645,6 +943,78 @@
         ],
         "warned": []
       }
+    },
+    {
+      "name": "sequence-too-large",
+      "about": "sequence 9007199254740992, one more than 2^53 - 1.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:40:03.115Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":9007199254740992,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1561,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"steps\":[{\"count\":31,\"start_time\":\"2026-11-20T07:30:00Z\",\"end_time\":\"2026-11-20T07:40:00Z\",\"uuid\":\"7e3a1c58-4b9d-4f06-a2e1-8c5d0b7f6a19\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=66daffd402d69b39079c907e3f7b42a437c244c11ae57aa96fcf3cc56f78bbc0",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "sequence"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "sequence-negative",
+      "about": "sequence -1.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:40:03.115Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":-1,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1561,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"steps\":[{\"count\":31,\"start_time\":\"2026-11-20T07:30:00Z\",\"end_time\":\"2026-11-20T07:40:00Z\",\"uuid\":\"7e3a1c58-4b9d-4f06-a2e1-8c5d0b7f6a19\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=9f11c6a118e2f2e97e2da55bf4a8fad71d8a1e11a60370eb5aabc066c0fc094d",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "sequence"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "sequence-with-a-fraction",
+      "about": "sequence 1850.5.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:40:03.115Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1850.5,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1561,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"steps\":[{\"count\":31,\"start_time\":\"2026-11-20T07:30:00Z\",\"end_time\":\"2026-11-20T07:40:00Z\",\"uuid\":\"7e3a1c58-4b9d-4f06-a2e1-8c5d0b7f6a19\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=4902f186255b8541bebf3ceac8267928e23820e869bf286f460e258cfe350b8e",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "sequence"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
+    },
+    {
+      "name": "sequence-with-a-decimal-point",
+      "about": "sequence 1845.0. A receiver reads it as 1845, but a sender writes digits only.",
+      "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
+      "request": {
+        "body": "{\"timestamp\":\"2026-11-20T07:40:03.115Z\",\"timezone\":\"Europe/Amsterdam\",\"app_version\":\"1.36.0\",\"source\":\"health_connect\",\"sequence\":1845.0,\"daily_totals\":[{\"date\":\"2026-11-18\",\"steps\":9874,\"distance_meters\":7120.0,\"active_calories\":498.4,\"total_calories\":2390.1,\"floors_climbed\":14.0},{\"date\":\"2026-11-19\",\"steps\":12043,\"distance_meters\":10988.2,\"active_calories\":901.7,\"total_calories\":2788.3,\"floors_climbed\":9.0},{\"date\":\"2026-11-20\",\"steps\":1561,\"distance_meters\":1158.3,\"active_calories\":74.6,\"total_calories\":771.5,\"floors_climbed\":1.0}],\"steps\":[{\"count\":31,\"start_time\":\"2026-11-20T07:30:00Z\",\"end_time\":\"2026-11-20T07:40:00Z\",\"uuid\":\"7e3a1c58-4b9d-4f06-a2e1-8c5d0b7f6a19\",\"source\":\"com.fitbit.FitbitMobile\"}]}",
+        "signature": "sha256=a161a879b435b8546d0129fbbc177af63bf645cd3d4536c210d4d014cbb221fa",
+        "content_type": "application/json; charset=utf-8"
+      },
+      "expect": {
+        "verdict": "fail",
+        "failed": [
+          "sequence"
+        ],
+        "warned": []
+      },
+      "since": "1.3.0"
     },
     {
       "name": "test-ping-with-records",

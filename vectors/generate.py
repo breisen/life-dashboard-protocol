@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Builds vectors/payloads.json and vectors/senders.json.
+"""Builds vectors/payloads.json, vectors/senders.json and vectors/malformed.json.
 
 payloads.json is for receivers: request bodies, their X-Signature, the status a receiver answers and
 what it ends up with. senders.json is for senders: requests a sender could make, good and bad, with
-the verdict vectors/check_sender.py gives them.
+the verdict vectors/check_sender.py gives them. malformed.json is a few hundred correctly signed
+bodies that no sender writes, with the status a receiver answers: every one gets an answer.
 
 Standard library only, and deterministic: the same script always writes the same bytes.
 
-    python3 vectors/generate.py           # write both files
+    python3 vectors/generate.py           # write the files
     python3 vectors/generate.py --check   # exit 1 when a file differs from what this builds
 
 The bodies are not captured from a phone. They are built here from the apps' documentation and
@@ -30,6 +31,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import sys
 import uuid as uuidlib
 from datetime import datetime
@@ -37,8 +39,10 @@ from pathlib import Path
 
 OUT = Path(__file__).with_name("payloads.json")
 SENDERS_OUT = Path(__file__).with_name("senders.json")
-VECTORS_VERSION = 3
-SENDER_VECTORS_VERSION = 1
+MALFORMED_OUT = Path(__file__).with_name("malformed.json")
+MALFORMED_VERSION = 1
+VECTORS_VERSION = 4
+SENDER_VECTORS_VERSION = 2
 SPEC_VERSION = "1.2.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
@@ -636,6 +640,33 @@ OTHER_SYNC = json.dumps({
 OTHER_SYNC_NO_METHOD = OTHER_SYNC.replace('"method": "sdnn", ', "")
 assert OTHER_SYNC_NO_METHOD != OTHER_SYNC
 
+# The same sender with heart rate variability as one value per quarter of an hour. A bucket says its
+# method like a record does, from specification 1.3.
+OTHER_HRV_BUCKET = {"bucket_start": "2026-11-20T03:30:00Z", "bucket_end": "2026-11-20T03:45:00Z", "sample_count": 3,
+                    "avg": 38.4, "min": 35.0, "max": 42.1, "method": "sdnn"}
+OTHER_HRV_BUCKET_PLAIN = {k: v for k, v in OTHER_HRV_BUCKET.items() if k != "method"}
+# And with a run. The type of an exercise from a sender with a source of its own is a canonical
+# name (exercise-types.md), never a platform's code.
+OTHER_RUN = {"uuid": "7d2e9a41-b60c-4f18-8e3d-0a5c6b1f4d92", "type": "running", "start_time": "2026-11-20T06:10:00Z",
+             "end_time": "2026-11-20T06:40:00Z", "duration_seconds": 1800, "kcal": 301.5, "meters": 5020.0,
+             "source": "Example Band 2"}
+
+
+def other_sync(**keys: object) -> str:
+    return json.dumps({"timestamp": "2026-11-20T10:05:00Z", "timezone": ZONE, "app_version": "0.4.2",
+                       "source": OTHER_SOURCE, "sequence": 17, **keys}, ensure_ascii=False, allow_nan=False)
+
+
+OTHER_SYNC_HRV_BUCKETS = other_sync(heart_rate_variability=[OTHER_HRV_BUCKET], _resolutions={"heart_rate_variability": "15m"})
+OTHER_SYNC_HRV_BUCKETS_NO_METHOD = other_sync(heart_rate_variability=[OTHER_HRV_BUCKET_PLAIN],
+                                              _resolutions={"heart_rate_variability": "15m"})
+OTHER_SYNC_RUN = other_sync(daily_totals=[OTHER_DAY], exercise=[OTHER_RUN])
+OTHER_SYNC_RUN_CODE = other_sync(daily_totals=[OTHER_DAY], exercise=[{**OTHER_RUN, "type": "56", "name": "running"}])
+OTHER_SYNC_RUN_OWN_WORD = other_sync(daily_totals=[OTHER_DAY], exercise=[{**OTHER_RUN, "type": "jogging"}])
+OTHER_SYNC_RUN_IPHONE_WORD = other_sync(daily_totals=[OTHER_DAY], exercise=[{**OTHER_RUN, "type": "hiit"}])
+OTHER_SYNC_RUN_OTHER = other_sync(daily_totals=[OTHER_DAY],
+                                  exercise=[{**OTHER_RUN, "type": "other_workout", "com.example.healthapp.activity": "plogging"}])
+
 # A payload of an Android version before 1.18.0, which had no sequence yet.
 STEPS_BEFORE_SEQUENCE = {"count": 77, "start_time": "2026-11-20T07:00:00Z", "end_time": "2026-11-20T07:20:00Z",
                          "uuid": "5d0e7a34-b8c1-4f62-9a07-e3c4d1f8b526", "source": FITBIT}
@@ -643,6 +674,158 @@ NO_SEQUENCE = android_json({
     "timestamp": "2026-11-20T07:20:44.090Z", "timezone": ZONE, "app_version": "1.17.0", "source": "health_connect",
     "daily_totals": [DT_18, DT_19, DT_20_A], "steps": [STEPS_BEFORE_SEQUENCE],
 })
+
+
+# ------------------------------------------------------------------ a payload of an earlier install
+
+# An install counts to 49 and 50. Payload 50 is built at 09:15 and does not arrive: the old phone
+# still holds it in its outbox, or it is a captured request that is sent again. At 18:00 the app is
+# installed again and its first payload, sequence 1, arrives. Then 50 arrives. By sequence it would
+# win every conflict; it was built before the new install began, so its timestamp decides (R38).
+DT_25 = {"date": "2026-11-25", "steps": 9120, "distance_meters": 6790.4, "active_calories": 455.0,
+         "total_calories": 2333.2, "floors_climbed": 8.0}
+DT_26_AT_49 = {"date": "2026-11-26", "steps": 800, "distance_meters": 600.2, "active_calories": 38.1,
+               "total_calories": 690.4, "floors_climbed": 1.0}
+DT_26_AT_50 = {"date": "2026-11-26", "steps": 1000, "distance_meters": 751.9, "active_calories": 47.6,
+               "total_calories": 712.3, "floors_climbed": 1.0}
+DT_26_NEW = {"date": "2026-11-26", "steps": 5000, "distance_meters": 3760.5, "active_calories": 238.4,
+             "total_calories": 1611.7, "floors_climbed": 4.0}
+STEPS_26_A = {"count": 800, "start_time": "2026-11-26T08:00:00Z", "end_time": "2026-11-26T09:00:00Z",
+              "uuid": "6b1f0d3a-92c4-4e57-8a10-4d7e2c9b5f31", "source": FITBIT}
+STEPS_26_B = {"count": 200, "start_time": "2026-11-26T09:00:00Z", "end_time": "2026-11-26T09:15:00Z",
+              "uuid": "e2a47c90-5d18-4b63-9f02-7c1b8e3d6a45", "source": FITBIT}
+STEPS_26_C = {"count": 4000, "start_time": "2026-11-26T09:15:00Z", "end_time": "2026-11-26T18:00:00Z",
+              "uuid": "0c9d5e21-7a3b-4f84-b6e7-91d2f4a8c063", "source": FITBIT}
+# A meal that its app edits in place: the same uuid with new content, once before the reinstall
+# and once after it.
+MEAL_26 = {"calories": 430.0, "protein_grams": 22.0, "carbs_grams": 51.0, "fat_grams": 14.5,
+           "name": "Oatmeal with banana", "meal_type": "breakfast",
+           "start_time": "2026-11-26T07:30:00Z", "end_time": "2026-11-26T07:30:00Z",
+           "uuid": "d81b6f24-3e9a-4c70-a5d2-6f0e1b7c9a38", "source": CRONOMETER}
+MEAL_26_AT_50 = {**MEAL_26, "calories": 455.0, "carbs_grams": 56.0}
+MEAL_26_NEW = {**MEAL_26, "calories": 510.0, "carbs_grams": 58.0, "name": "Oatmeal with banana and honey"}
+OLD_49_TIME, OLD_50_TIME, NEW_1_TIME = "2026-11-26T09:00:02.114Z", "2026-11-26T09:15:01.870Z", "2026-11-26T18:00:07.530Z"
+
+
+def old_install_49() -> str:
+    return android_health(OLD_49_TIME, 49, totals=[DT_25, DT_26_AT_49], records={"steps": [STEPS_26_A]})
+
+
+def old_install_50(timestamp: str = OLD_50_TIME) -> str:
+    return android_health(timestamp, 50, totals=[DT_25, DT_26_AT_50], records={"steps": [STEPS_26_B]})
+
+
+def new_install_1(timestamp: str = NEW_1_TIME) -> str:
+    """The first payload of the new install. Its first sync reads the day again."""
+    return android_health(timestamp, 1, totals=[DT_25, DT_26_NEW], records={"steps": [STEPS_26_A, STEPS_26_C]})
+
+
+OLD_49, OLD_50, NEW_1 = old_install_49(), old_install_50(), new_install_1()
+# The same three payloads around one record instead of one day.
+OLD_49_MEAL = android_health(OLD_49_TIME, 49, totals=[DT_25], records={"nutrition": [MEAL_26]})
+OLD_50_MEAL = android_health(OLD_50_TIME, 50, totals=[DT_25], records={"nutrition": [MEAL_26_AT_50]})
+NEW_1_MEAL = android_health(NEW_1_TIME, 1, totals=[DT_25], records={"nutrition": [MEAL_26_NEW]})
+OLD_50_DELETES_MEAL = android_health(OLD_50_TIME, 50, deleted=[{"type": "nutrition", "uuid": MEAL_26["uuid"]}])
+
+# The grammar of a time (payload.md, Times): RFC 3339 with a capital T, Z or an offset with a colon,
+# and a fraction of 0 to 9 digits. Each form stands in for the timestamp of the new install's
+# payload. Read as the instant it names, the payload shows a new install and its day stays. A form
+# outside the grammar is a missing time: the payload is not taken for a new install, its sequence 1
+# loses against 49, and payload 50 decides the day. Every refused form would name an instant after
+# 09:15 if a looser parser read it, so a receiver that reads it ends with the other day.
+TIME_FORMS = [
+    ("time-z-whole-seconds", "2026-11-26T18:00:07Z", True, "Z and no fraction, as the iOS app writes a time"),
+    ("time-offset-zero", "2026-11-26T18:00:07+00:00", True, "the offset +00:00, the same instant as Z"),
+    ("time-offset-negative", "2026-11-26T13:00:07-05:00", True, "the offset -05:00: 13:00 there is 18:00 in UTC"),
+    ("time-fraction-3-digits", "2026-11-26T18:00:07.530Z", True, "a fraction of 3 digits, as the Android app writes a time"),
+    ("time-fraction-6-digits", "2026-11-26T18:00:07.530118Z", True, "a fraction of 6 digits"),
+    ("time-fraction-9-digits", "2026-11-26T18:00:07.530118306Z", True, "a fraction of 9 digits, the most the grammar has"),
+    ("time-fraction-10-digits", "2026-11-26T18:00:07.5301183061Z", False, "a fraction of 10 digits: one more than the grammar has, "
+     "and it is not cut off"),
+    ("time-lowercase-t", "2026-11-26t18:00:07Z", False, "a lower case t. RFC 3339 allows it; this grammar has the capital only"),
+    ("time-lowercase-z", "2026-11-26T18:00:07z", False, "a lower case z. RFC 3339 allows it; this grammar has the capital only"),
+    ("time-space-for-t", "2026-11-26 18:00:07Z", False, "a space where the T belongs, which RFC 3339 mentions and its grammar "
+     "does not have"),
+    ("time-without-zone", "2026-11-26T18:00:07", False, "no Z and no offset: a local time, which names no instant"),
+    ("time-leap-second", "2026-12-31T23:59:60Z", False, "a second 60. RFC 3339 has it for a leap second; this grammar stops at 59, "
+     "as the clocks the apps read do"),
+    ("time-hour-24", "2026-11-26T24:00:00Z", False, "an hour 24, which ISO 8601 had for the end of a day and RFC 3339 does not"),
+    ("time-date-only", "2026-11-27", False, "a date without a time"),
+    ("time-offset-without-colon", "2026-11-26T19:00:07+0100", False, "an offset without a colon, which ISO 8601 has and "
+     "RFC 3339 does not"),
+]
+# Two times that differ in the ninth digit of the fraction: payload 50 built one nanosecond before
+# the new install began. A receiver that keeps a time as a floating-point number calls them equal.
+NEW_1_NANOSECOND = new_install_1("2026-11-26T18:00:07.530118306Z")
+OLD_50_NANOSECOND_BEFORE = old_install_50("2026-11-26T18:00:07.530118305Z")
+
+
+# ------------------------------------------------------------------ a sequence that is none
+
+# sequence is a whole number from 0 to 2^53 - 1, and anything else is read as no sequence (R31).
+# After sync 1843 a payload with such a value arrives, built at 07:40, and then sync 1844, built at
+# 07:35. Read as missing, the value orders nothing: the day of 1844 replaces the stored one. Read
+# as a number, it makes 1844 a late payload, or the payload itself a new install, and the day of
+# 07:40 stays.
+STEPS_ODD = {"count": 31, "start_time": "2026-11-20T07:30:00Z", "end_time": "2026-11-20T07:40:00Z",
+             "uuid": "7e3a1c58-4b9d-4f06-a2e1-8c5d0b7f6a19", "source": FITBIT}
+STEPS_1844 = {"count": 12, "start_time": "2026-11-20T07:30:00Z", "end_time": "2026-11-20T07:35:00Z",
+              "uuid": "b05d9e17-6c2a-4831-9d4f-3a7e1c8b2f60", "source": FITBIT}
+DT_20_ODD = {**DT_20_B, "steps": 1561}
+DT_20_AT_1844 = {**DT_20_B, "steps": 1542}
+SYNC_1844 = android_health("2026-11-20T07:35:02.640Z", 1844, totals=[DT_18, DT_19, DT_20_AT_1844],
+                           records={"steps": [STEPS_1844]})
+
+
+def odd_sequence(value: object) -> str:
+    return android_health("2026-11-20T07:40:03.115Z", value, totals=[DT_18, DT_19, DT_20_ODD],
+                          records={"steps": [STEPS_ODD]})
+
+
+ODD_SEQUENCES = [
+    ("sequence-too-large", 2 ** 53, "one more than the largest whole number every JSON parser reads exactly"),
+    ("sequence-with-a-fraction", 1850.5, "not a whole number"),
+    ("sequence-as-text", "1850", "a string"),
+    ("sequence-negative", -1, "below 0"),
+    ("sequence-as-boolean", True, "not a number"),
+]
+
+
+# ------------------------------------------------------------------ bodies no parser may read differently
+
+def with_field(body: str, field: str) -> str:
+    """An Android body with one more top-level field, written as given."""
+    return body[:-1] + "," + field + "}"
+
+
+def nested(levels: int, open_: str = "[", close: str = "]", inner: str = "") -> str:
+    """A value whose arrays or objects go that many levels deep."""
+    return open_ * levels + inner + close * levels
+
+
+# The body's own object is level 1, so 63 arrays inside it reach level 64, the deepest a receiver
+# reads. The innermost holds a string full of brackets, which are text and count for nothing.
+DEEPEST_READ = with_field(STEPS_SYNC, '"deep":' + nested(63, inner='"[[[{{{ \\" ]"'))
+TOO_DEEP = [with_field(STEPS_SYNC, '"deep":' + nested(64)),
+            with_field(STEPS_SYNC, '"deep":' + nested(64, '{"a":', "}", "1"))]
+assert json.loads(DEEPEST_READ)["steps"] == [STEPS]
+
+# Half a surrogate pair in a JSON string, as an escape: in a value, the second half alone, the two
+# halves the wrong way round, and in a name. None of them is text that can be written as UTF-8.
+LONE_SURROGATES = [RUN_SYNC.replace("past the café", "\\ud83c"), RUN_SYNC.replace("past the café", "\\udfc3"),
+                   RUN_SYNC.replace("past the café", "\\udfc3\\ud83c"), with_field(STEPS_SYNC, '"\\ud83c":1')]
+assert all(body not in (RUN_SYNC, STEPS_SYNC) for body in LONE_SURROGATES)
+# Both halves, in order, are one character: a runner. A sender may write it as two escapes.
+EXERCISE_RUNNER = {**EXERCISE, "title": "Evening run 🏃"}
+RUNNER_SYNC = android_health(
+    "2026-11-20T07:15:02.481Z", 1842,
+    totals=[DT_18, DT_19, DT_20_A], records={"exercise": [EXERCISE_RUNNER]},
+).replace("🏃", "\\ud83c\\udfc3")
+assert json.loads(RUNNER_SYNC)["exercise"] == [EXERCISE_RUNNER] and "🏃" not in RUNNER_SYNC
+
+# A number that no finite double holds: with an exponent, negative, and as 401 digits in a row.
+BEYOND_A_DOUBLE = [RUN_SYNC.replace('"kcal":612.4', '"kcal":' + number)
+                   for number in ("1e400", "-1e400", "1" + "0" * 400)]
 
 
 # ------------------------------------------------------------------ heart rate variability
@@ -658,6 +841,18 @@ SYNC_HRV = android_health(
     "2026-11-20T07:15:02.481Z", 1842,
     totals=[DT_18, DT_19, DT_20_A],
     records={"heart_rate_variability": [HRV, HRV_NAMED]},
+    diagnostics={"heart_rate_variability": diag(40, 2, "2026-11-13T23:10:00Z", "2026-11-20T03:15:00Z",
+                                                "2026-11-20T06:20:41.377Z", "2026-11-20T03:10:00Z",
+                                                "2026-11-20T03:15:00Z", "2026-11-20T06:46:30.112Z",
+                                                "2026-11-13T06:46:30.112Z")},
+)
+# The user set heart rate variability to one value per quarter of an hour. The app's bucket has no
+# method, like its records: it is read by the payload's source.
+HRV_BUCKET = measured("2026-11-20T03:00:00Z", "2026-11-20T03:15:00Z", 2, 44.8, 42.5, 47.1, [FITBIT])
+SYNC_HRV_BUCKETS = android_health(
+    "2026-11-20T07:15:02.481Z", 1842,
+    buckets={"heart_rate_variability": [HRV_BUCKET]}, resolutions={"heart_rate_variability": "15m"},
+    totals=[DT_18, DT_19, DT_20_A],
     diagnostics={"heart_rate_variability": diag(40, 2, "2026-11-13T23:10:00Z", "2026-11-20T03:15:00Z",
                                                 "2026-11-20T06:20:41.377Z", "2026-11-20T03:10:00Z",
                                                 "2026-11-20T03:15:00Z", "2026-11-20T06:46:30.112Z",
@@ -893,6 +1088,9 @@ def each(kind: str, items: list[dict]) -> list[tuple[str, dict]]:
 
 SYNC_1842_RECORDS = (each("steps", [STEPS]) + each("sleep", [SLEEP]) + each("heart_rate", [HR_1, HR_2])
                      + each("exercise", [EXERCISE]))
+# What a receiver holds when the new install's payload decided the day, and when payload 50 did.
+NEW_INSTALL_DECIDES = state(each("steps", [STEPS_26_A, STEPS_26_B, STEPS_26_C]), each("daily_totals", [DT_25, DT_26_NEW]))
+PAYLOAD_50_DECIDES = state(each("steps", [STEPS_26_A, STEPS_26_B, STEPS_26_C]), each("daily_totals", [DT_25, DT_26_AT_50]))
 IOS_42_RECORDS = (each("steps", [IOS_STEPS]) + each("heart_rate", [IOS_HEART_RATE]) + each("exercise", [IOS_EXERCISE])
                   + each("time_in_daylight", [IOS_DAYLIGHT]) + each("walking_steadiness", [IOS_STEADINESS])
                   + each("sleeping_wrist_temperature", [IOS_WRIST])
@@ -1163,6 +1361,71 @@ CASES = [
                        each("daily_totals", [DT_19, DT_20_D, DT_21, DT_22, DT_23, DT_24])),
     },
     {
+        "name": "old-day-after-reinstall",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "Payload 49 of an install says 800 steps for today. The app is installed again and payload 1 of "
+                 "the new install, built at 18:00, says 5000. Then payload 50 of the old install arrives, built "
+                 "at 09:15 with 1000 steps. Its sequence is the highest of the three, but it was built before the "
+                 "new install began, so it comes from the earlier install and its sequence is compared with "
+                 "nothing. The stored day came from a payload with a later timestamp and stays at 5000. The steps "
+                 "record that only payload 50 carries is new to the receiver and is stored.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49), ok(NEW_1), ok(OLD_50)],
+        "state": NEW_INSTALL_DECIDES,
+    },
+    {
+        "name": "old-record-after-reinstall",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "The same three payloads around one record. A meal is edited in place, under the same uuid: "
+                 "payload 49 has it as it was, payload 50 of the old install an edit of 09:10, and payload 1 of "
+                 "the new install an edit made after the reinstall. Payload 50 arrives last. The stored copy came "
+                 "from a payload with a later timestamp: the edit made after the reinstall stays.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49_MEAL), ok(NEW_1_MEAL), ok(OLD_50_MEAL)],
+        "state": state(each("nutrition", [MEAL_26_NEW]), each("daily_totals", [DT_25])),
+    },
+    {
+        "name": "old-deletion-after-reinstall",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "Payload 50 of the old install deletes the meal, and arrives after payload 1 of the new install "
+                 "stored a newer copy of it. A deletion from a payload of an earlier install does not remove a "
+                 "stored record that came from a payload with a later timestamp: the meal stays.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49_MEAL), ok(NEW_1_MEAL), ok(OLD_50_DELETES_MEAL)],
+        "state": state(each("nutrition", [MEAL_26_NEW]), each("daily_totals", [DT_25])),
+    },
+    *[{
+        "name": name,
+        "level": "should",
+        "since": "1.3.0",
+        "about": f"The three payloads of old-day-after-reinstall, with the timestamp of the new install's payload "
+                 f"written as {text}: {why}. "
+                 + ("It is a time, and names an instant after payload 49 was built: the payload shows a new "
+                    "install, and its day stays." if accepted else
+                    "It is not a time, so the payload has none: it is not taken for a new install, its sequence 1 "
+                    "is lower than 49 and its day does not apply, and payload 50 then decides the day. The "
+                    "payload is not refused for it, and its record is stored."),
+        "secret": SECRET,
+        "requests": [ok(OLD_49), ok(new_install_1(text)) if accepted and text.endswith("Z")
+                     else {**ok(new_install_1(text)), "valid": False}, ok(OLD_50)],
+        "state": NEW_INSTALL_DECIDES if accepted else PAYLOAD_50_DECIDES,
+    } for name, text, accepted, why in TIME_FORMS],
+    {
+        "name": "time-compared-to-the-last-digit",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "The new install's payload is built at 18:00:07.530118306 and payload 50 of the old install at "
+                 "18:00:07.530118305, one nanosecond earlier. Times are compared as instants, to the last digit "
+                 "of the fraction: payload 50 is of the earlier install and the day stays at 5000. A receiver "
+                 "that keeps a time as a floating-point number of seconds calls the two equal.",
+        "secret": SECRET,
+        "requests": [ok(OLD_49), ok(NEW_1_NANOSECOND), ok(OLD_50_NANOSECOND_BEFORE)],
+        "state": NEW_INSTALL_DECIDES,
+    },
+    {
         "name": "android-heartbeat",
         "level": "must",
         "about": "After sync 1842, a heartbeat: what an Android phone with Receive switched on posts when a sync "
@@ -1245,6 +1508,32 @@ CASES = [
         "state": state(each("heart_rate", [HR_1, HR_2, HR_3]) + each("steps", [STEPS_BEFORE_SEQUENCE]),
                        each("daily_totals", [DT_18, DT_19, DT_20_A])),
     },
+    *[{
+        "name": name,
+        "level": "should",
+        "since": "1.3.0",
+        "about": f"After sync 1843, a payload built at 07:40 with \"sequence\": {json.dumps(value)}, {what}. sequence "
+                 "is a whole number from 0 to 2^53 - 1, and anything else is read as no sequence: the payload "
+                 "applies, and is not counted as the highest sequence or taken for a new install. Then sync "
+                 "1844 arrives, built at 07:35. Its day replaces the stored one, which has no sequence. A "
+                 "receiver that read the value as a number keeps the day of 07:40 instead.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_1843), {**ok(odd_sequence(value)), "valid": False}, ok(SYNC_1844)],
+        "state": state(each("heart_rate", [HR_1, HR_2, HR_3]) + each("steps", [STEPS_ODD, STEPS_1844]),
+                       each("daily_totals", [DT_18, DT_19, DT_20_AT_1844])),
+    } for name, value, what in ODD_SEQUENCES],
+    {
+        "name": "sequence-with-a-decimal-point",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "The same three payloads with \"sequence\": 1845.0 on the one built at 07:40. A number counts "
+                 "by its value, so this is sequence 1845: sync 1844 is the older one and its day does not "
+                 "apply. A sender writes digits only.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_1843), {**ok(odd_sequence(1845.0)), "valid": False}, ok(SYNC_1844)],
+        "state": state(each("heart_rate", [HR_1, HR_2, HR_3]) + each("steps", [STEPS_ODD, STEPS_1844]),
+                       each("daily_totals", [DT_18, DT_19, DT_20_ODD])),
+    },
     {
         "name": "another-sender",
         "level": "must",
@@ -1271,6 +1560,53 @@ CASES = [
         "state": state(each("steps", [OTHER_STEPS]) + each("heart_rate_variability", [OTHER_HRV_PLAIN]),
                        each("daily_totals", [OTHER_DAY])),
         "hrv": {OTHER_HRV["uuid"]: "unknown"},
+    },
+    {
+        "name": "another-sender-exercise",
+        "level": "must",
+        "since": "1.3.0",
+        "about": "A run from that sender. The type of its exercise is a canonical name, running, as a sender "
+                 "with a source of its own must write it. A receiver stores it like any other record.",
+        "secret": SECRET,
+        "requests": [ok(OTHER_SYNC_RUN)],
+        "state": state(each("exercise", [OTHER_RUN]), each("daily_totals", [OTHER_DAY])),
+    },
+    {
+        "name": "another-sender-hrv-buckets",
+        "level": "must",
+        "since": "1.3.0",
+        "about": "Heart rate variability from that sender as one value per quarter of an hour. From "
+                 "specification 1.3 a bucket says its method like a record does: sdnn here. The window is "
+                 "stored as it arrived; hrv says how it is read, by its bucket_start.",
+        "secret": SECRET,
+        "requests": [ok(OTHER_SYNC_HRV_BUCKETS)],
+        "state": state(buckets=each("heart_rate_variability", [OTHER_HRV_BUCKET])),
+        "hrv": {OTHER_HRV_BUCKET["bucket_start"]: "sdnn"},
+    },
+    {
+        "name": "another-sender-hrv-buckets-without-method",
+        "level": "must",
+        "since": "1.3.0",
+        "about": "The same window without method, which a sender with a source of its own may not leave out. "
+                 "It is stored as it arrived, and nothing says whether it is RMSSD or SDNN: keep it out of "
+                 "both series.",
+        "secret": SECRET,
+        "requests": [{**ok(OTHER_SYNC_HRV_BUCKETS_NO_METHOD), "valid": False}],
+        "state": state(buckets=each("heart_rate_variability", [OTHER_HRV_BUCKET_PLAIN])),
+        "hrv": {OTHER_HRV_BUCKET["bucket_start"]: "unknown"},
+    },
+    {
+        "name": "android-hrv-buckets",
+        "level": "must",
+        "since": "1.3.0",
+        "about": "Heart rate variability from Android as one value per quarter of an hour, without method, as "
+                 "the app sends it. A bucket without method is read by the payload's source, like a record: "
+                 "health_connect means rmssd.",
+        "secret": SECRET,
+        "requests": [ok(SYNC_HRV_BUCKETS)],
+        "state": state(days=each("daily_totals", [DT_18, DT_19, DT_20_A]),
+                       buckets=each("heart_rate_variability", [HRV_BUCKET])),
+        "hrv": {HRV_BUCKET["bucket_start"]: "rmssd"},
     },
     {
         "name": "android-hrv-method",
@@ -1449,6 +1785,67 @@ CASES = [
         "requests": [invalid(CUT_OFF, 400)],
         "state": state(),
     },
+    {
+        "name": "body-lone-surrogate",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "Four correctly signed bodies with half a surrogate pair written as an escape: the first half "
+                 "alone in a value (\"\\ud83c\"), the second half alone, the two halves the wrong way round, "
+                 "and one in a name. The grammar of JSON lets them through, but they are not valid Unicode and "
+                 "cannot be written as UTF-8, so they cannot be stored. A receiver MUST NOT store anything from "
+                 "them, MUST answer every one, and SHOULD answer 400.",
+        "secret": SECRET,
+        "requests": [invalid(body, 400) for body in LONE_SURROGATES],
+        "state": state(),
+    },
+    {
+        "name": "surrogate-pair-escaped",
+        "level": "must",
+        "since": "1.3.0",
+        "about": "An exercise title that ends in a runner, U+1F3C3, written as the two escapes "
+                 "\"\\ud83c\\udfc3\". Both halves in order are one character, and valid: the record is stored "
+                 "with the character. A receiver that refuses every surrogate escape refuses text that the "
+                 "apps can send.",
+        "secret": SECRET,
+        "requests": [ok(RUNNER_SYNC)],
+        "state": state(each("exercise", [EXERCISE_RUNNER]), each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "body-number-beyond-a-double",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "Three correctly signed bodies with a number that no finite IEEE 754 double holds: 1e400, "
+                 "-1e400 and a 1 followed by 400 zeros. A parser reads them as infinity, as null, or exactly, "
+                 "and no two receivers then hold the same. A receiver MUST NOT store anything from them and "
+                 "SHOULD answer 400.",
+        "secret": SECRET,
+        "requests": [invalid(body, 400) for body in BEYOND_A_DOUBLE],
+        "state": state(),
+    },
+    {
+        "name": "nesting-64-levels",
+        "level": "must",
+        "since": "1.3.0",
+        "about": "A sync with a field it does not know, whose arrays go 63 deep. The body's own object is level "
+                 "1, so the innermost array is level 64, the deepest a receiver reads. It holds a string full "
+                 "of brackets, which are text and not levels. Answer 2xx and store the payload. No conforming "
+                 "sender nests deeper than 32.",
+        "secret": SECRET,
+        "requests": [invalid(DEEPEST_READ, 200)],
+        "state": state(each("steps", [STEPS]), each("daily_totals", [DT_18, DT_19, DT_20_A])),
+    },
+    {
+        "name": "nesting-65-levels",
+        "level": "should",
+        "since": "1.3.0",
+        "about": "The same sync with a 65th level, once as arrays and once as objects. A receiver MUST NOT "
+                 "store anything from a body nested deeper than 64 levels, MUST answer it, and SHOULD answer "
+                 "400: a parser, or the code that walks what it parsed, runs out of stack on a body like this "
+                 "with ten thousand levels.",
+        "secret": SECRET,
+        "requests": [invalid(body, 400) for body in TOO_DEEP],
+        "state": state(),
+    },
 ]
 
 
@@ -1501,15 +1898,28 @@ SENDER_CASES = [
          secret=NON_ASCII_SECRET, warned=("secret",)),
     sent("hex-secret-used-as-text", "Signed with a secret that looks like hex, used as its text.", ANDROID_PING,
          secret=HEX_SECRET),
-    sent("plain-http-at-home", "Plain http to an address on the user's own network is allowed.", SYNC_1842,
-         url="http://192.168.1.10:8765/"),
-    sent("plain-http-to-the-internet", "Plain http to a public address. Allowed only when the user asked for "
-         "exactly that, which one request does not show: a warning.", SYNC_1842, warned=("url",),
-         url="http://203.0.113.7/life-dashboard"),
+    sent("plain-http-at-home", "Plain http to a private address. An address does not prove a network: the same "
+         "one exists on every home, hotel and office network. Plain http goes only to an address the user entered "
+         "or confirmed as http://, and is held back off the network the user confirmed for it. One request shows "
+         "neither: a warning.", SYNC_1842, warned=("url",), url="http://192.168.1.10:8765/"),
+    sent("plain-http-to-the-internet", "Plain http to a public address: the same warning.", SYNC_1842,
+         warned=("url",), url="http://203.0.113.7/life-dashboard"),
     sent("another-sender", "A sender that is not a Life Dashboard app, with a source of its own and method on "
          "its heart rate variability.", OTHER_SYNC, content_type=IOS_TYPE, since="1.2.0"),
     sent("hrv-without-method-from-an-app", "The apps do not send method yet. A receiver reads it from their "
          "source, so this passes with a warning.", SYNC_HRV, warned=("hrv-method",), since="1.2.0"),
+    sent("hrv-bucket-without-method-from-an-app", "The same for a bucket of heart rate variability from an app.",
+         SYNC_HRV_BUCKETS, warned=("hrv-method",), since="1.3.0"),
+    sent("another-sender-hrv-buckets", "A sender with a source of its own that says the method of its heart rate "
+         "variability on a bucket.", OTHER_SYNC_HRV_BUCKETS, content_type=IOS_TYPE, since="1.3.0"),
+    sent("another-sender-exercise", "A run from a sender with a source of its own, with a canonical name as its "
+         "type.", OTHER_SYNC_RUN, content_type=IOS_TYPE, since="1.3.0"),
+    sent("another-sender-exercise-other-workout", "An activity no canonical name fits: other_workout, and what the "
+         "sender knows more under a key it controls.", OTHER_SYNC_RUN_OTHER, content_type=IOS_TYPE, since="1.3.0"),
+    sent("nesting-32-levels", "Arrays 31 deep inside the body's object: level 32, the deepest a sender nests.",
+         with_field(STEPS_SYNC, '"deep":' + nested(31)), since="1.3.0"),
+    sent("timestamp-fraction-9-digits", "A fraction of 9 digits, the most a time has.",
+         changed(SYNC_1843, timestamp="2026-11-20T07:30:01.907118306Z"), since="1.3.0"),
 
     sent("signature-wrong-secret", "Signed with another secret.", SYNC_1842, ("signature",),
          signature=sign(OTHER_SECRET, SYNC_1842)),
@@ -1540,8 +1950,33 @@ SENDER_CASES = [
     sent("hrv-method-unknown", "A method that is neither rmssd nor sdnn.",
          OTHER_SYNC.replace('"method": "sdnn"', '"method": "lnrmssd"'), ("hrv-method",), content_type=IOS_TYPE,
          since="1.2.0"),
+    sent("own-source-hrv-bucket-without-method", "A sender with a source of its own that leaves method out of a "
+         "bucket of heart rate variability.", OTHER_SYNC_HRV_BUCKETS_NO_METHOD, ("hrv-method",), content_type=IOS_TYPE,
+         since="1.3.0"),
+    sent("own-source-exercise-code", "A sender with a source of its own that sends Health Connect's number as the "
+         "type of an exercise. The number has that meaning only from health_connect.", OTHER_SYNC_RUN_CODE,
+         ("exercise-type",), content_type=IOS_TYPE, since="1.3.0"),
+    sent("own-source-exercise-iphone-value", "The iPhone's hiit, which is not a canonical name: that is "
+         "high_intensity_interval_training.", OTHER_SYNC_RUN_IPHONE_WORD, ("exercise-type",), content_type=IOS_TYPE,
+         since="1.3.0"),
+    sent("own-source-exercise-own-word", "A word of the sender's own as the type of an exercise.",
+         OTHER_SYNC_RUN_OWN_WORD, ("exercise-type",), content_type=IOS_TYPE, since="1.3.0"),
+    sent("nesting-33-levels", "Arrays 32 deep inside the body's object: level 33, one more than a sender nests.",
+         with_field(STEPS_SYNC, '"deep":' + nested(32)), ("nesting",), since="1.3.0"),
+    sent("body-lone-surrogate", "Half a surrogate pair in a string, written as an escape.", LONE_SURROGATES[0],
+         ("json",), since="1.3.0"),
+    sent("body-number-beyond-a-double", "1e400 where a number belongs: no finite double holds it.",
+         BEYOND_A_DOUBLE[0], ("json",), since="1.3.0"),
     sent("timestamp-with-offset", "timestamp written with an offset instead of in UTC with Z.",
          changed(SYNC_1843, timestamp="2026-11-20T08:30:01.907+01:00"), ("times",)),
+    sent("timestamp-lowercase", "timestamp with a lower case t and z.",
+         changed(SYNC_1843, timestamp="2026-11-20t07:30:01.907z"), ("times",), since="1.3.0"),
+    sent("timestamp-with-a-space", "timestamp with a space where the T belongs.",
+         changed(SYNC_1843, timestamp="2026-11-20 07:30:01.907Z"), ("times",), since="1.3.0"),
+    sent("timestamp-fraction-10-digits", "timestamp with a fraction of 10 digits.",
+         changed(SYNC_1843, timestamp="2026-11-20T07:30:01.9071183061Z"), ("times",), since="1.3.0"),
+    sent("record-time-on-a-day-that-does-not-exist", "A start_time on 30 February.",
+         changed(STEPS_SYNC, steps=[{**STEPS, "start_time": "2026-02-30T06:00:00Z"}]), ("times",), since="1.3.0"),
     sent("record-time-without-zone", "A start_time without Z.",
          changed(STEPS_SYNC, steps=[STEPS_NO_ZONE]), ("times",)),
     sent("record-without-uuid", "A steps record without uuid.", changed(STEPS_SYNC, steps=[STEPS_NO_UUID]), ("uuid",)),
@@ -1549,6 +1984,12 @@ SENDER_CASES = [
          changed(STEPS_SYNC, steps=[STEPS, {**STEPS_OLD, "uuid": STEPS["uuid"]}]), ("unique-uuid",)),
     sent("sequence-missing", "A sync without sequence.", changed(SYNC_1843, sequence=...), ("sequence",)),
     sent("sequence-as-text", "sequence as a string.", changed(SYNC_1843, sequence="1843"), ("sequence",)),
+    sent("sequence-too-large", "sequence 9007199254740992, one more than 2^53 - 1.", odd_sequence(2 ** 53),
+         ("sequence",), since="1.3.0"),
+    sent("sequence-negative", "sequence -1.", odd_sequence(-1), ("sequence",), since="1.3.0"),
+    sent("sequence-with-a-fraction", "sequence 1850.5.", odd_sequence(1850.5), ("sequence",), since="1.3.0"),
+    sent("sequence-with-a-decimal-point", "sequence 1845.0. A receiver reads it as 1845, but a sender writes "
+         "digits only.", odd_sequence(1845.0), ("sequence",), since="1.3.0"),
     sent("test-ping-with-records", "test true next to a steps record.",
          changed(ANDROID_PING, steps=[STEPS]), ("test-ping",)),
     sent("protocol-2", "A body that says protocol 2.0: not a 1.x body.", PROTOCOL_2, ("protocol",)),
@@ -1560,6 +2001,218 @@ SENDER_CASES = [
     sent("count-as-text", "A steps count as a string. Only the schema catches it, so this case needs "
          "jsonschema.", changed(STEPS_SYNC, steps=[{**STEPS, "count": "412"}]), ("schema",)),
 ]
+
+
+# ------------------------------------------------------------------ malformed bodies
+
+def levels(text: str) -> int:
+    """How many arrays and objects lie inside each other in a JSON text. A bracket in a string is text."""
+    level, deepest, in_string, escaped = 0, 0, False, False
+    for character in text:
+        if in_string:
+            in_string, escaped = escaped or character != '"', not escaped and character == "\\"
+        elif character == '"':
+            in_string = True
+        elif character in "[{":
+            level += 1
+            deepest = max(deepest, level)
+        elif character in "]}":
+            level -= 1
+    return deepest
+
+
+def answered(body: bytes) -> int:
+    """The status a receiver gives a correctly signed body: 200 when it is a JSON object of protocol 1.x
+    as R29 and R39 read it, else 400. The two choices the specification leaves open are made as the
+    reference receivers make them: one byte order mark is skipped, and JSON that is not an object
+    gets 400. Written apart from the receivers, so that it checks them."""
+    def refuse(text: str) -> float:
+        raise ValueError(text)
+
+    def finite(text: str) -> float:
+        return float(text) if math.isfinite(float(text)) else refuse(text)
+
+    try:
+        text = body.decode("utf-8").removeprefix("\ufeff")
+        if levels(text) > 64:
+            return 400
+        payload = json.loads(text, parse_constant=refuse, parse_float=finite, parse_int=finite)
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except ValueError:
+        return 400
+    if not isinstance(payload, dict):
+        return 400
+    protocol = payload.get("protocol")
+    return 200 if protocol is None or (isinstance(protocol, str) and protocol.split(".")[0] == "1") else 400
+
+
+def compact(payload: object) -> str:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+# Three small payloads that hold every shape a receiver acts on: deletions, a bucket, a day, records,
+# a night with stages, and for the iPhone a night and a period it built itself.
+FUZZ_ANDROID = {
+    "timestamp": "2026-11-20T07:15:02.481Z", "app_version": ANDROID_VERSION, "source": "health_connect", "sequence": 1842,
+    "deleted_records": [{"type": "nutrition", "uuid": MEAL["uuid"]}],
+    "heart_rate": [{k: v for k, v in HR_0858.items() if k != "sources"}],
+    "daily_totals": [{"date": "2026-11-20", "steps": 1204, "floors_climbed": 1.0}],
+    "steps": [{k: v for k, v in STEPS.items() if k != "source"}],
+    "sleep": [{"session_end_time": "2026-11-19T23:10:00Z", "duration_seconds": 2400, "uuid": "b3c1d5e7-2a4f-4c6b-8d0e-1f3a5b7c9d2e",
+               "stages": [{"stage": "light", "start_time": "2026-11-19T22:30:00Z", "end_time": "2026-11-19T23:10:00Z"}]}],
+    "exercise": [{k: EXERCISE[k] for k in ("type", "title", "start_time", "end_time", "uuid", "kcal")}],
+    "heart_rate_variability": [{k: v for k, v in HRV_NAMED.items() if k != "source"}],
+}
+FUZZ_STAGE = {k: IOS_STAGES[1][k] for k in ("stage", "start_time", "end_time", "uuid", "source")}
+FUZZ_IOS = {
+    "timestamp": "2026-11-20T07:20:11Z", "app_version": IOS_VERSION, "source": "healthkit_ios", "sequence": 42,
+    "activity_rings": [{"date": "2026-11-20", "move_kcal": 38.4}], "daily_totals": [{"date": "2026-11-20", "steps": 1234}],
+    "sleep": [{"duration_seconds": 2880, "session_end_time": "2026-11-19T23:02:00Z", "source": WATCH, "stages": [FUZZ_STAGE],
+               "uuid": ios_derived_uuid("sleep-session:" + FUZZ_STAGE["uuid"])}],
+    "menstruation_period": [IOS_PERIOD],
+    "deleted_records": [{"type": "sleep", "uuid": FUZZ_STAGE["uuid"]}],
+}
+FUZZ_SCREEN = {
+    "timestamp": "2026-11-20T07:15:04.112Z", "app_version": ANDROID_VERSION, "source": "screen_time", "sequence": 1844,
+    "screen_time": [{"date": "2026-11-20", "total_screen_time_minutes": 6, "slot_minutes": 15,
+                     "slots": [{"start": "2026-11-20T07:45:00+01:00", "minutes": 6.5}]}],
+}
+# What a field can hold instead of what belongs there.
+JUNK = [None, True, -1, 0.5, 1e300, "", "x", "2026-11-20T07:15:02Z", [], {}, [None], [[]], [{}],
+        [{"uuid": "x", "date": "2026-11-20", "bucket_start": "2026-11-20T08:58:00Z"}], {"uuid": 7}]
+ODD_NAMES = ["__proto__", "constructor", "prototype", "toString", "hasOwnProperty", "", "\u0000", "a/b#c", "é", "\U0001f3c3"]
+ODD_TIMES = [text for _, text, _, _ in TIME_FORMS] + [
+    "2026-11-26T18:00:07-00:00", "2026-11-26T18:00:07.5Z", "2026-11-26T18:00:07.Z", "2026-11-26T18:00:07,5Z",
+    "2026-11-26T18:00Z", "20261126T180007Z", "2026-11-26T18:00:07+01", "2026-02-30T18:00:07Z", "2024-02-29T18:00:07Z",
+    "2023-02-29T18:00:07Z", "0000-01-01T00:00:00Z", "0001-01-01T00:00:00+23:59", "9999-12-31T23:59:59.999999999-23:59",
+    "2026-11-26T18:00:07+24:00", "2026-11-26T18:00:07+01:60", " 2026-11-26T18:00:07Z", "2026-11-26T18:00:07Z\n",
+    "\uff12026-11-26T18:00:07Z", "1795507805", "+2026-11-26T18:00:07Z", "2026-11-26T18:00:07.530118306Z",
+]
+
+
+def paths(value: object, path: tuple = ()) -> list[tuple]:
+    """Where every value in a payload is: the keys and indexes that lead to it."""
+    found = [path] if path else []
+    for key, inner in (value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()):
+        found += paths(inner, (*path, key))
+    return found
+
+
+def replaced(value: object, path: tuple, new: object) -> object:
+    """A copy of a payload with the value at a path replaced, or left out when new is ...."""
+    if not path:
+        return new
+    if isinstance(value, list):
+        return [replaced(inner, path[1:], new) if index == path[0] else inner for index, inner in enumerate(value)
+                if not (index == path[0] and len(path) == 1 and new is ...)]
+    return {key: replaced(inner, path[1:], new) if key == path[0] else inner for key, inner in value.items()
+            if not (key == path[0] and len(path) == 1 and new is ...)}
+
+
+def malformed() -> list[tuple[str, str | bytes]]:
+    """What each body is, and the body. Text is sent as its UTF-8; bytes as they are."""
+    small = {key: FUZZ_ANDROID[key] for key in ("timestamp", "app_version", "source", "sequence", "daily_totals", "steps", "exercise")}
+    base = compact(small)
+
+    def field(text: str) -> str:
+        return with_field(base, text)
+
+    def top(**fields: object) -> str:
+        return compact({**small, **fields})
+
+    out: list[tuple[str, str | bytes]] = []
+    # Not JSON, or not an object.
+    for text in ["", " ", "null", "true", "0", '"x"', "[]", "[{}]", "{", "}", '{"a":}', '{"a":1,}', "{'a':1}", "{a:1}",
+                 '{"a":1}{"b":2}', '{"a":1} x', '{"a":01}', '{"a":+1}', '{"a":.5}', '{"a":1.}', '{"a":0x10}', '{"a":1e}',
+                 '{"a":"\t"}', '{"a":"\\x41"}', '{"a":"\\u12"}', '{"a":"\\u12g4"}', '{"a":NaN}', '{"a":Infinity}',
+                 '{"a":-Infinity}', '{"a":nan}', '{"a":undefined}', '{"a":None}', '{"a":True}', "/* c */{}", '{"a":1}//c',
+                 '{"a":1}\x0c', "\xa0{}", '{"a":"b\nc"}', '{"a" "b"}', '{"a":1 "b":2}', '{,}', '{"a":[1,]}', '{"a":[,1]}']:
+        out.append(("not a JSON object", text))
+    out += [("an empty object, with JSON's own white space around it", "\r\n\t {} \n"),
+            ("the same name twice in one object", '{"sequence":1,"sequence":2,' + base[1:]),
+            ("the same record type twice", base[:-1] + ',"steps":[]}')]
+    for what, data in [("two byte order marks", b"\xef\xbb\xbf\xef\xbb\xbf" + base.encode()),
+                       ("UTF-16", base.encode("utf-16")), ("UTF-16 without a byte order mark", base.encode("utf-16-le")),
+                       ("an overlong UTF-8 sequence", field('"a":"\x00"').encode().replace(b"\x00", b"\xc0\x80")),
+                       ("a surrogate written as three UTF-8 bytes", field('"a":"\x00"').encode().replace(b"\x00", b"\xed\xa0\x80")),
+                       ("half a UTF-8 sequence", field('"a":"\x00"').encode().replace(b"\x00", b"\xf0\x9f")),
+                       ("a NUL byte in a string", field('"a":"\x00"').encode()),
+                       ("a byte 0xFF", base.encode() + b"\xff"), ("a byte order mark at the end", base.encode() + b"\xef\xbb\xbf")]:
+        out.append((what, data))
+    out += [(f"cut off after {cut} bytes", base.encode()[:cut]) for cut in (1, 2, 17, 60, 200, len(base.encode()) - 1)]
+    # Numbers.
+    for number in ["-0", "-0.0", "1E5", "1e-400", "-1e-400", "1e308", "1.7976931348623157e308", "1.7976931348623159e308",
+                   "1e309", "1e400", "-1e400", "1E+400", "9007199254740993", "-9007199254740993",
+                   "123456789012345678901234567890", "1" + "0" * 308, "1" + "0" * 309, "-1" + "0" * 400, "9" * 4400,
+                   "0." + "0" * 400 + "1", "1." + "9" * 400, "1e" + "9" * 30, "1e-" + "9" * 30]:
+        what = f"the number {number}" if len(number) < 40 else f"a number of {len(number)} characters, {number[:12]}..."
+        out += [(what + ", as a figure in a record", base.replace('"kcal":612.4', '"kcal":' + number)),
+                (what + ", as the sequence", base.replace('"sequence":1842', '"sequence":' + number))]
+    # Strings.
+    for escape in ["\\ud83c\\udfc3", "\\uD83C\\uDFC3", "\\udbff\\udfff", "\\ud83c", "\\uD83C", "\\udfc3", "\\udfc3\\ud83c",
+                   "\\ud83c\\ud83c\\udfc3", "\\ud83cA", "\\ud83c\\u0041", "\\u0000", "\\uffff", "\\ufeff"]:
+        out += [(f"the escape {escape} in a value", base.replace("past the café", escape)),
+                (f"the escape {escape} in a uuid", base.replace(STEPS["uuid"], escape)),
+                (f"the escape {escape} in a name", field(f'"{escape}":[{{"uuid":"u"}}]'))]
+    out.append(("a name of 2,000 characters", field('"' + "k" * 2000 + '":[{"uuid":"u"}]')))
+    # Nesting: the body's object is level 1.
+    for depth in (63, 64, 65, 1000):
+        out += [(f"arrays to level {depth + 1}", field('"deep":' + nested(depth))),
+                (f"objects to level {depth + 1}", field('"deep":' + nested(depth, '{"a":', "}", "1"))),
+                (f"arrays to level {depth + 3}, inside a record", top(steps=[{**STEPS, "deep": 0}]).replace(
+                    '"deep":0', '"deep":' + nested(depth)))]
+    out.append(("arrays to level 10,003, inside a record", top(steps=[{**STEPS, "deep": 0}]).replace(
+        '"deep":0', '"deep":' + nested(10000))))
+    out += [("5,000 arrays that are never closed", field('"deep":' + "[" * 5000)),
+            ("5,000 objects that are never closed", field('"deep":' + '{"a":' * 5000)),
+            ("5,000 brackets inside a string, which are text", field('"deep":"' + "[{" * 2500 + '"')),
+            ("more brackets closed than opened", base + "]}]}")]
+    # Names that mean something to JavaScript, as a record type, a uuid, a date, a method and a top-level field.
+    for name in ODD_NAMES:
+        quoted = json.dumps(name, ensure_ascii=False)
+        out += [(f"{quoted} as a record type", top(**{name: [{"count": 1, "uuid": "odd-" + name}]})),
+                (f"{quoted} as a uuid, stored and then deleted", top(steps=[{**STEPS, "uuid": name}],
+                                                                   deleted_records=[{"type": "steps", "uuid": name}])),
+                (f"{quoted} as a date, a bucket_start and a method", top(
+                    daily_totals=[{"date": name, "steps": 1}], heart_rate=[{**HR_0858, "bucket_start": name}],
+                    heart_rate_variability=[{**HRV_NAMED, "method": name, "uuid": "hrv-" + name}])),
+                (f"{quoted} as a top-level field that holds an object", field(f'{quoted}:{{"polluted":true}}'))]
+    # protocol, test, sequence and source.
+    for value in ["1", "1.9", "1.x", "1.0.0", "2", "2.0", "01.0", "", " 1.0", "1 ", 1, 1.0, 2, True, False, [], {}, ["1.0"]]:
+        out.append((f"protocol {json.dumps(value)}", top(protocol=value)))
+    for value in ["true", 1, 0, False, None, [], {}]:
+        out.append((f"test {json.dumps(value)}, which is not a test ping", top(test=value)))
+    out.append(("a test ping that carries records, of which nothing is stored", top(test=True)))
+    for value in [0, 1, 2 ** 53 - 1, 2 ** 53, -1, 1842.0, 1842.5, "1842", True, None, [], {}, [1842]]:
+        out.append((f"sequence {json.dumps(value)}", top(sequence=value, timestamp="2026-11-20T07:16:00Z")))
+    for value in ["screen_time", "healthkit_ios", "com.example.healthapp", "Not An Identifier", "", 7, None, [], {}]:
+        out.append((f"source {json.dumps(value)}", top(source=value)))
+    # Times, as the timestamp of a payload and inside a night the iPhone built.
+    for text in ODD_TIMES:
+        out += [(f"the timestamp {json.dumps(text)}", top(timestamp=text, sequence=1)),
+                (f"the end of a night as {json.dumps(text)}", compact(replaced(FUZZ_IOS, ("sleep", 0, "session_end_time"), text)))]
+    # Figures that overflow when a receiver adds them up.
+    huge = {**STEPS_07, "total": 1.5e308, "sample_count": 2 ** 53 - 1, "avg": 1.5e308, "min": -1.7e308, "max": 1.7e308}
+    for index in (1, 2, 3):
+        out.append((f"a bucket of huge figures, part {index}", top(steps=[{k: v for k, v in huge.items() if k != "complete"}],
+                                                                   sequence=1842 + index)))
+    out += [("a night that lasts 1e308 seconds", compact(replaced(FUZZ_IOS, ("sleep", 0, "duration_seconds"), 1e308))),
+            ("a night that lasts -1e308 seconds", compact(replaced(FUZZ_IOS, ("sleep", 0, "duration_seconds"), -1e308))),
+            ("a period that ends before it starts", compact(replaced(FUZZ_IOS, ("menstruation_period", 0, "end_time"),
+                                                                     "1970-01-01T00:00:00Z")))]
+    # Every field of the three payloads left out, and replaced by what does not belong there.
+    for name, payload in (("an Android sync", FUZZ_ANDROID), ("an iOS sync", FUZZ_IOS), ("a Screen Time payload", FUZZ_SCREEN)):
+        for number, path in enumerate(paths(payload)):
+            where = ".".join(str(part) for part in path)
+            if number % 6 == 0:
+                out.append((f"{name} without {where}", compact(replaced(payload, path, ...))))
+            for index, junk in enumerate(JUNK):
+                if (number * 4 + index) % 23 == 0:
+                    out.append((f"{name} with {where} {json.dumps(junk)[:30]}", compact(replaced(payload, path, junk))))
+    return out
+
+
+MALFORMED = malformed()
 
 
 def write(document: dict) -> str:
@@ -1589,12 +2242,37 @@ def build_senders() -> str:
     })
 
 
+def build_malformed() -> str:
+    requests = []
+    for about, body in MALFORMED:
+        data = body if isinstance(body, bytes) else body.encode("utf-8")
+        try:  # as text where the bytes are text that a JSON string holds without loss
+            request = {"body": data.decode("utf-8")} if not data.startswith(b"\xef\xbb\xbf") else None
+        except UnicodeDecodeError:
+            request = None
+        request = request or {"body_base64": base64.b64encode(data).decode("ascii")}
+        requests.append({"about": about, **request, "signature": sign(SECRET, data), "status": answered(data)})
+    return write({
+        "version": MALFORMED_VERSION,
+        "spec": SPEC_VERSION,
+        "about": "Correctly signed bodies that no conforming sender writes, built by vectors/generate.py: not "
+                 "JSON, numbers that fit no double, half surrogate pairs, deep nesting, and payloads with every "
+                 "field left out or replaced by what does not belong there. Posted in order to one receiver, "
+                 "every request gets an HTTP status and the receiver keeps running (R39). status is what the "
+                 "reference receivers answer: 200, or 400 where R29, R39 or R16 say so, with a byte order mark "
+                 "skipped and JSON that is not an object refused. See vectors/README.md.",
+        "secret": SECRET,
+        "requests": requests,
+    })
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build vectors/payloads.json and vectors/senders.json.")
+    parser = argparse.ArgumentParser(description="Build vectors/payloads.json, vectors/senders.json and vectors/malformed.json.")
     parser.add_argument("--check", action="store_true", help="exit 1 when a file differs from what this builds")
     args = parser.parse_args()
     stale = 0
-    for path, text, count in ((OUT, build(), len(CASES)), (SENDERS_OUT, build_senders(), len(SENDER_CASES))):
+    for path, text, count in ((OUT, build(), len(CASES)), (SENDERS_OUT, build_senders(), len(SENDER_CASES)),
+                              (MALFORMED_OUT, build_malformed(), len(MALFORMED))):
         if not args.check:
             path.write_text(text, encoding="utf-8")
             print(f"Wrote {path} with {count} cases.")

@@ -15,10 +15,15 @@
    out, and so is a block after <!-- schema: skip -->.
 3. Version. README.md, spec/README.md, the schema, the vectors and CHANGELOG.md name one version,
    and on a tag push the tag is that version.
+4. Cases. Every case of vectors/payloads.json has a row in the table of vectors/README.md, and the
+   table names no case that does not exist.
+5. Exercise types. The canonical names vectors/check_sender.py holds are the ones in the table of
+   spec/exercise-types.md, once that page has the table.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -143,5 +148,37 @@ def check_version() -> int:
     return 0
 
 
+def check_cases() -> int:
+    readme = (ROOT / "vectors" / "README.md").read_text(encoding="utf-8")
+    table = readme[readme.index("\n### Cases\n"):readme.index("\n## Bodies no sender writes\n")]
+    named = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)*)`", "\n".join(line.split("|")[1] for line in table.splitlines()
+                                                                      if line.startswith("| `"))))
+    cases = {case["name"] for case in json.loads((ROOT / "vectors" / "payloads.json").read_text(encoding="utf-8"))["cases"]}
+    for name in sorted(cases - named):
+        print(f"vectors/README.md: the case {name} has no row in the table under Cases")
+    for name in sorted(named - cases):
+        print(f"vectors/README.md: the table under Cases names {name}, which is not a case")
+    print(f"{len(cases)} cases, {len(cases - named)} without a row in vectors/README.md, {len(named - cases)} rows without a case.")
+    return len(cases ^ named)
+
+
+def check_exercise_types() -> int:
+    page = (ROOT / "spec" / "exercise-types.md").read_text(encoding="utf-8")
+    section = re.search(r"^## Canonical names\n(.*?)(?=^## )", page, re.M | re.S)
+    if section is None:
+        print("spec/exercise-types.md has no table of canonical names yet: not compared with check_sender.py.")
+        return 0
+    listed = set(re.findall(r"^\| `([a-z0-9_]+)` \|", section[1], re.M))
+    spec = importlib.util.spec_from_file_location("check_sender", ROOT / "vectors" / "check_sender.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["check_sender"] = module  # its NamedTuple looks its module up by name
+    spec.loader.exec_module(module)
+    held = set(module.EXERCISE_TYPES)
+    for name in sorted(listed ^ held):
+        print(f"{name}: in {'spec/exercise-types.md' if name in listed else 'vectors/check_sender.py'} only")
+    print(f"{len(listed)} canonical exercise names in spec/exercise-types.md, {len(listed ^ held)} that differ from check_sender.py.")
+    return len(listed ^ held)
+
+
 if __name__ == "__main__":
-    sys.exit(1 if sum([check_links(), check_examples(), check_version()]) else 0)
+    sys.exit(1 if sum([check_links(), check_examples(), check_version(), check_cases(), check_exercise_types()]) else 0)

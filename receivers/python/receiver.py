@@ -8,7 +8,8 @@ It verifies X-Signature over the raw body, answers 401 when it does not match, r
 is not JSON or of another major version with 400, answers a test ping without storing anything,
 and keeps the rest in SQLite: records by type and uuid, days (daily_totals, screen_time,
 activity_rings) by key and date, buckets by type and window, and deletions. sequence settles what
-a late payload may change. One phone per receiver: sequence counts per install.
+a late payload may change within one install, the payload's timestamp across installs. One phone
+per receiver: sequence counts per install. Every body gets an answer, whatever is in it.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import socket
@@ -25,7 +27,6 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 
@@ -33,30 +34,45 @@ DAY_KEYS = ("daily_totals", "screen_time", "activity_rings")
 DERIVED = ("sleep", "menstruation_period")  # the iOS app builds these, with a uuid from their first sample
 HRV_METHOD = {"health_connect": "rmssd", "healthkit_ios": "sdnn"}  # what each app measures, when a record does not say
 MAX_BODY = 32 * 1024 * 1024  # a backfill payload can be several megabytes
+MAX_DEPTH = 64  # arrays and objects inside each other, the body's own object counted (R39)
+SAFE = 2 ** 53 - 1  # the largest whole number a double holds exactly, and the largest sequence
 MAX_CONNECTIONS = 64  # requests handled at once; one more is answered 503 right away
 HEAD_SECONDS = 10  # the request line and the headers
 BODY_SECONDS = 60  # the whole body
 READ_SECONDS = 10  # one read: the apps give up after 10 seconds without progress too
+KEY = re.compile(r"[a-z_][a-z0-9_]{0,63}")  # a payload key that goes into the log as it is
 
-# seq and at are the sequence and the timestamp of the payload a row came from, sender its source.
+# seq and built are the sequence and the timestamp of the payload a row came from, sender its source.
+# seq is NULL when the payload had none or came from an earlier install.
+# built is a whole number of nanoseconds, kept as text: SQLite's integers stop in the year 2262.
+# highest is the highest sequence of the current install with the timestamp of that payload, and
+# began the timestamp of the payload that showed the install was a new one.
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS records (type TEXT, uuid TEXT, seq INTEGER, data TEXT, sender TEXT, PRIMARY KEY (type, uuid));
-CREATE TABLE IF NOT EXISTS days (key TEXT, date TEXT, seq INTEGER, data TEXT, sender TEXT, PRIMARY KEY (key, date));
-CREATE TABLE IF NOT EXISTS deleted (type TEXT, uuid TEXT, seq INTEGER, at REAL, PRIMARY KEY (type, uuid));
-CREATE TABLE IF NOT EXISTS buckets (type TEXT, start TEXT, data TEXT, PRIMARY KEY (type, start));
+CREATE TABLE IF NOT EXISTS records (type TEXT, uuid TEXT, seq INTEGER, data TEXT, sender TEXT, built TEXT, PRIMARY KEY (type, uuid));
+CREATE TABLE IF NOT EXISTS days (key TEXT, date TEXT, seq INTEGER, data TEXT, sender TEXT, built TEXT, PRIMARY KEY (key, date));
+CREATE TABLE IF NOT EXISTS deleted (type TEXT, uuid TEXT, seq INTEGER, built TEXT, PRIMARY KEY (type, uuid));
+CREATE TABLE IF NOT EXISTS buckets (type TEXT, start TEXT, data TEXT, sender TEXT, PRIMARY KEY (type, start));
 CREATE TABLE IF NOT EXISTS applied (body TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS highest (seq INTEGER, at REAL);
+CREATE TABLE IF NOT EXISTS highest (seq INTEGER, built TEXT, began TEXT);
 """
-# What a database made by an earlier version of this file lacks.
+# What a database made by an earlier version of this file lacks. Each fails on a database that has it already.
 ADDED = ("ALTER TABLE records ADD COLUMN sender TEXT", "ALTER TABLE days ADD COLUMN sender TEXT",
-         "ALTER TABLE deleted ADD COLUMN at REAL")
+         "ALTER TABLE buckets ADD COLUMN sender TEXT", "ALTER TABLE records ADD COLUMN built TEXT",
+         "ALTER TABLE days ADD COLUMN built TEXT", "ALTER TABLE deleted ADD COLUMN built TEXT",
+         "ALTER TABLE highest ADD COLUMN built TEXT", "ALTER TABLE highest ADD COLUMN began TEXT")
 
 
 class Origin(NamedTuple):
     """The payload a record, a day or a deletion came from."""
     seq: int | None  # sequence: orders the payloads of one install
-    at: float | None  # timestamp: when it was built
+    at: int | None  # timestamp: when it was built, in nanoseconds
     source: str | None  # the top-level source: which sender built it
+    earlier: bool = False  # of an earlier install: it has no sequence any more, and its timestamp orders it (R38)
+
+    @property
+    def built(self) -> str | None:
+        """The timestamp as the database keeps it."""
+        return None if self.at is None else str(self.at)
 
 
 def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
@@ -65,20 +81,59 @@ def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
     return hmac.compare_digest(expected.encode(), (header or "").encode("utf-8"))
 
 
+# All of a JSON text that is not a bracket: a string, with its escapes, and what lies between two brackets.
+NOT_A_BRACKET = re.compile(r'''"(?:[^"\\]|\\.)*+"?|[^][{}"]+''', re.DOTALL)
+
+
+def depth(text: str) -> int:
+    """How many arrays and objects lie inside each other in a JSON text, counted on the text before
+    anything is built from it: it is the parser that runs out of stack on ten thousand levels. A
+    bracket inside a string does not count. Counting stops past MAX_DEPTH."""
+    level = deepest = 0
+    for bracket in NOT_A_BRACKET.sub("", text):
+        level += 1 if bracket in "[{" else -1
+        if level > max(deepest, MAX_DEPTH):
+            return level
+        deepest = max(deepest, level)
+    return deepest
+
+
 def parse(body: bytes) -> object:
-    """The body as JSON (RFC 8259), or None when it is not. UTF-8 only. A BOM in front is skipped: a
-    sender must not write one, and reading past it loses nothing. NaN and Infinity are not JSON,
-    though Python's parser takes them unless told otherwise."""
-    def not_json(name: str) -> None:
-        raise ValueError(name)
+    """The body as JSON (RFC 8259), or None when it is not, so that every receiver reads the same bytes
+    the same way (R29, R39). UTF-8 only. A BOM in front is skipped: a sender must not write one, and
+    reading past it loses nothing. Python's parser takes more than JSON has unless told otherwise:
+    NaN and Infinity, a number too large for a double (1e400), and half a surrogate pair in a string
+    ("\\ud800"), which is not text that can be stored. Nesting stops at MAX_DEPTH."""
+    def not_json(text: str) -> None:
+        raise ValueError(text)
+
+    def finite(text: str) -> float:
+        value = float(text)
+        return value if math.isfinite(value) else not_json(text)
+
+    def whole(text: str) -> int | float:
+        # Past 2^53 a whole number is the double nearest it, as it is to every parser that reads doubles.
+        value = int(text)
+        return value if abs(value) <= SAFE else finite(text)
+
     try:
-        return json.loads(body.decode("utf-8").removeprefix("\ufeff"), parse_constant=not_json)
-    except (ValueError, RecursionError):
+        text = body.decode("utf-8").removeprefix("\ufeff")
+        if depth(text) > MAX_DEPTH:
+            return None
+        payload = json.loads(text, parse_constant=not_json, parse_float=finite, parse_int=whole)
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")  # fails on half a surrogate pair, in a name or a value
+    except ValueError:
         return None
+    return payload
 
 
 def number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def sequence(value: object) -> int | None:
+    """sequence is a whole number from 0 to 2^53 - 1. Anything else is read as no sequence (R31)."""
+    return int(value) if number(value) and 0 <= value <= SAFE and float(value).is_integer() else None
 
 
 def combine(old: dict, new: dict) -> dict:
@@ -91,37 +146,61 @@ def combine(old: dict, new: dict) -> dict:
             out[key] = join((old[key], new[key]))
     if number(old.get("avg")) and number(new.get("avg")) and sum(counts):
         out["avg"] = (old["avg"] * counts[0] + new["avg"] * counts[1]) / sum(counts)
+    for key in ("sample_count", "total", "avg"):  # a sum of two huge figures can pass what a double holds
+        if key in out and not math.isfinite(out[key]):
+            del out[key]  # a figure without a finite value is left out
     sources = [s for b in (old, new) if isinstance(b.get("sources"), list) for s in b["sources"] if isinstance(s, str)]
     if sources:
         out["sources"] = list(dict.fromkeys(sources))
     return out
 
 
-def newer(stored: int | None, seq: int | None) -> bool:
-    """Whether a payload with seq may replace what came from stored. Without a sequence on either side
-    (a very old app, or stored before a reinstall) nothing is known to be older, so it may."""
-    return stored is None or seq is None or seq >= stored
+def newer(seq: int | None, built: str | None, origin: Origin) -> bool:
+    """Whether what a payload carries may replace what is stored with seq and built. Against a payload
+    of an earlier install the stored one stays only when it came from a payload built later (R38).
+    Otherwise sequence decides, and without one on either side nothing is known to be older (R31)."""
+    if origin.earlier:
+        return built is None or origin.at >= int(built)
+    return seq is None or origin.seq is None or origin.seq >= seq
 
 
-def instant(text: object) -> float | None:
-    """Seconds since the epoch for an ISO 8601 time with Z or an offset and any fraction."""
-    match = re.fullmatch(r"(.+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text) if isinstance(text, str) else None
+# The one form of a time in the protocol: RFC 3339 with an upper case T, Z or an offset, and a
+# fraction of 0 to 9 digits. The TypeScript receiver has the same pattern and the same arithmetic.
+TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?"
+                  r"(?:Z|([+-])([0-9]{2}):([0-9]{2}))")
+MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def instant(text: object) -> int | None:
+    """Nanoseconds since the epoch for a time in that form, a whole number, so that two times compare
+    to the last digit (R40). None for anything else: a time this receiver cannot read is one it does
+    not have. No lower case t or z, no space for the T, no missing zone or offset without a colon, no
+    hour 24, no second 60 and no year 0000."""
+    match = TIME.fullmatch(text) if isinstance(text, str) else None
     if not match:
         return None
-    try:
-        whole = datetime.fromisoformat(match[1] + ("+00:00" if match[3] == "Z" else match[3]))
-    except ValueError:
+    year, month, day, hour, minute, second, offset_hours, offset_minutes = (
+        int(match[group] or 0) for group in (1, 2, 3, 4, 5, 6, 9, 10))
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    if not (year >= 1 and 1 <= month <= 12 and 1 <= day <= MONTH_DAYS[month - 1] + (leap and month == 2)
+            and hour <= 23 and minute <= 59 and second <= 59 and offset_hours <= 23 and offset_minutes <= 59):
         return None
-    return whole.timestamp() + float("0." + (match[2] or "0"))
+    # The days from 1970-01-01 to this date. A year counted from March has its leap day last, and
+    # every five months from March hold 153 days.
+    years = year - (month < 3)
+    days = years * 365 + years // 4 - years // 100 + years // 400 + (153 * ((month + 9) % 12) + 2) // 5 + day - 719469
+    offset = (offset_hours * 3600 + offset_minutes * 60) * (-1 if match[8] == "-" else 1)
+    seconds = days * 86400 + hour * 3600 + minute * 60 + second - offset
+    return seconds * 1_000_000_000 + int((match[7] or "").ljust(9, "0"))
 
 
 def span(kind: str, record: dict) -> tuple[float, float] | None:
-    """The time a record the iOS app builds itself covers: a night of sleep, or a period."""
+    """The time a record the iOS app builds itself covers, in seconds: a night of sleep, or a period."""
     if kind == "sleep":
         end, length = instant(record.get("session_end_time")), record.get("duration_seconds")
-        return (end - length, end) if end is not None and isinstance(length, (int, float)) else None
+        return (end / 1e9 - length, end / 1e9) if end is not None and number(length) else None
     start, end = instant(record.get("start_time")), instant(record.get("end_time"))
-    return (start, end) if start is not None and end is not None else None
+    return (start / 1e9, end / 1e9) if start is not None and end is not None else None
 
 
 class Store:
@@ -131,20 +210,25 @@ class Store:
         for change in ADDED:
             with contextlib.suppress(sqlite3.OperationalError):  # the column is there already
                 self.db.execute(change)
+        # Version 1.2 kept the timestamp of a deletion and of the highest sequence as seconds, in a column
+        # at. A double of seconds is exact to the microsecond, and the apps write no more than that.
+        for table in ("deleted", "highest"):
+            with contextlib.suppress(sqlite3.OperationalError), self.db:  # a database of this version has no at
+                for row, at in self.db.execute(f"SELECT rowid, at FROM {table} WHERE built IS NULL AND at IS NOT NULL").fetchall():
+                    self.db.execute(f"UPDATE {table} SET built = ? WHERE rowid = ?", (str(round(at * 1_000_000) * 1000), row))
         self.lock = threading.Lock()
 
     def apply(self, payload: dict, body: bytes) -> None:
         """Stores what a payload carries; body is the bytes it arrived as. A heartbeat needs no case of its
         own: it carries a writeback block and nothing to store. A payload that has deletions or records
         next to that block is not one, and is applied like any other."""
-        seq, source = payload.get("sequence"), payload.get("source")
-        # A whole number that fits a double, read the same way by the TypeScript receiver.
-        seq = int(seq) if number(seq) and abs(seq) < 2 ** 53 and float(seq).is_integer() else None
-        origin = Origin(seq, instant(payload.get("timestamp")), source if isinstance(source, str) else None)
+        source = payload.get("source")
+        origin = Origin(sequence(payload.get("sequence")), instant(payload.get("timestamp")),
+                        source if isinstance(source, str) else None)
         stored: set[tuple[str, str]] = set()  # what this payload stored, so its own records never replace each other
         buckets: list[tuple[str, dict]] = []
         with self.lock, self.db:
-            self._new_install(origin)
+            origin = self._install(origin)
             # Deletions first, so a record in the same payload that replaces a deleted one stays.
             deletions = payload.get("deleted_records")
             for item in deletions if isinstance(deletions, list) else []:
@@ -170,24 +254,31 @@ class Store:
             if buckets and self.db.execute("INSERT OR IGNORE INTO applied VALUES (?)",
                                            (hashlib.sha256(body).hexdigest(),)).rowcount:
                 for key, item in buckets:
-                    self._bucket(key, item)
+                    self._bucket(key, item, origin)
 
-    def _new_install(self, origin: Origin) -> None:
-        """sequence starts again at 1 after a reinstall. A payload with a lower sequence than the highest
-        applied but a later timestamp comes from a new install: forget the stored sequence numbers, so
-        its payloads apply. A late payload keeps the timestamp it was built with, so it never looks new.
-        A deletion keeps its timestamp, which still says which payloads are older than it."""
+    def _install(self, origin: Origin) -> Origin:
+        """Which install a payload is of, and with that whether its sequence still says anything.
+        sequence starts again at 1 after a reinstall. A payload with a lower sequence than the highest
+        applied but a later timestamp comes from a new install (R19): forget the stored sequence
+        numbers, and remember its timestamp as the start of the install. A late payload keeps the
+        timestamp it was built with, so it never looks new. A payload with a sequence that was built
+        before that start is of an earlier install (R38): its sequence compares with nothing and does
+        not count as the highest, and its timestamp decides what it may replace."""
         seq, at = origin.seq, origin.at
         if seq is None or at is None:
-            return
-        highest = self.db.execute("SELECT seq, at FROM highest").fetchone()
-        reinstalled = highest is not None and seq < highest[0] and at > highest[1]
-        if reinstalled:
+            return origin
+        highest, built, began = self.db.execute("SELECT seq, built, began FROM highest").fetchone() or (None, None, None)
+        if began is not None and at < int(began):
+            return origin._replace(seq=None, earlier=True)
+        if highest is not None and seq < highest:
+            if built is None or at <= int(built):
+                return origin  # a late payload of this install
             for table in ("records", "days", "deleted"):
                 self.db.execute(f"UPDATE {table} SET seq = NULL")
-        if highest is None or seq >= highest[0] or reinstalled:
-            self.db.execute("DELETE FROM highest")
-            self.db.execute("INSERT INTO highest VALUES (?, ?)", (seq, at))
+            began = at
+        self.db.execute("DELETE FROM highest")
+        self.db.execute("INSERT INTO highest (seq, built, began) VALUES (?, ?, ?)", (seq, str(at), None if began is None else str(began)))
+        return origin
 
     def _deleted_later(self, kind: str, uuid: object, origin: Origin) -> bool:
         """Deleted by a newer payload than this one: it stays deleted. Newer by sequence, or built later:
@@ -196,22 +287,24 @@ class Store:
         if not isinstance(uuid, str):
             return False
         ids = (uuid, uuid.split("#", 1)[0])  # a sample <record id>#<ms> goes with its record
-        return self.db.execute("SELECT 1 FROM deleted WHERE type = ? AND uuid IN (?, ?) AND (seq > ? OR at > ?)",
-                               (kind, *ids, origin.seq, origin.at)).fetchone() is not None
+        gone = self.db.execute("SELECT seq, built FROM deleted WHERE type = ? AND uuid IN (?, ?)", (kind, *ids)).fetchall()
+        return any((seq is not None and origin.seq is not None and seq > origin.seq)
+                   or (built is not None and origin.at is not None and int(built) > origin.at) for seq, built in gone)
 
     def _delete(self, kind: str, uuid: str, origin: Origin) -> None:
         seq = origin.seq
         if not self._deleted_later(kind, uuid, origin):  # an older deletion does not weaken a newer one
             # The tombstone keeps the timestamp next to the sequence: it is what still orders it after a reinstall.
-            self.db.execute("INSERT OR REPLACE INTO deleted VALUES (?, ?, ?, ?)", (kind, uuid, seq, origin.at))
+            self.db.execute("INSERT OR REPLACE INTO deleted (type, uuid, seq, built) VALUES (?, ?, ?, ?)",
+                            (kind, uuid, seq, origin.built))
         # A heart rate deletion names the record; its samples are stored as <uuid>#<ms>.
-        rows = self.db.execute("SELECT uuid, seq, data FROM records WHERE type = ? AND (uuid = ? OR substr(uuid, 1, ?) = ?)",
+        rows = self.db.execute("SELECT uuid, seq, built, data FROM records WHERE type = ? AND (uuid = ? OR substr(uuid, 1, ?) = ?)",
                                (kind, uuid, len(uuid) + 1, uuid + "#")).fetchall()
         if kind == "sleep":  # on iOS a sleep deletion names a stage, and the night is not sent again for it
-            rows += self.db.execute("SELECT uuid, seq, data FROM records WHERE type = 'sleep' AND uuid != ?",
+            rows += self.db.execute("SELECT uuid, seq, built, data FROM records WHERE type = 'sleep' AND uuid != ?",
                                     (uuid,)).fetchall()
-        for row_uuid, row_seq, data in rows:
-            if not newer(row_seq, seq):
+        for row_uuid, row_seq, row_built, data in rows:
+            if not newer(row_seq, row_built, origin):  # a copy from a newer payload than this deletion stays
                 continue
             if row_uuid == uuid or row_uuid.startswith(uuid + "#"):
                 self.db.execute("DELETE FROM records WHERE type = ? AND uuid = ?", (kind, row_uuid))
@@ -226,37 +319,38 @@ class Store:
                                 (json.dumps({**session, "stages": kept}), row_uuid))
 
     def _day(self, key: str, day: dict, origin: Origin) -> None:
-        stored = self.db.execute("SELECT seq, data FROM days WHERE key = ? AND date = ?", (key, day["date"])).fetchone()
-        if stored is not None and not newer(stored[0], origin.seq):
+        stored = self.db.execute("SELECT seq, built, data FROM days WHERE key = ? AND date = ?", (key, day["date"])).fetchone()
+        if stored is not None and not newer(stored[0], stored[1], origin):
             return
-        held = json.loads(stored[1]) if stored is not None else {}
+        held = json.loads(stored[2]) if stored is not None else {}
         if key == "daily_totals":
             # A field left out is unknown, not 0 (iOS leaves one out when its query failed): keep the stored one.
             day = {**held, **day}
         elif key == "screen_time" and "slots" not in day:
             # A day without slots is one this payload does not cover: keep the stored quarters.
             day = {**day, **{k: held[k] for k in ("slot_minutes", "slots") if k in held}}
-        self.db.execute("INSERT OR REPLACE INTO days VALUES (?, ?, ?, ?, ?)",
-                        (key, day["date"], origin.seq, json.dumps(day), origin.source))
+        self.db.execute("INSERT OR REPLACE INTO days (key, date, seq, data, sender, built) VALUES (?, ?, ?, ?, ?, ?)",
+                        (key, day["date"], origin.seq, json.dumps(day), origin.source, origin.built))
 
-    def _bucket(self, kind: str, bucket: dict) -> None:
+    def _bucket(self, kind: str, bucket: dict, origin: Origin) -> None:
         """A window that comes again replaces the stored one when it says complete, and adds to it otherwise."""
         key = (kind, bucket["bucket_start"])
         stored = self.db.execute("SELECT data FROM buckets WHERE type = ? AND start = ?", key).fetchone()
         if stored is not None and bucket.get("complete") is not True:
             bucket = combine(json.loads(stored[0]), bucket)
-        self.db.execute("INSERT OR REPLACE INTO buckets VALUES (?, ?, ?)", (*key, json.dumps(bucket)))
+        self.db.execute("INSERT OR REPLACE INTO buckets (type, start, data, sender) VALUES (?, ?, ?, ?)",
+                        (*key, json.dumps(bucket), origin.source))
 
     def _record(self, kind: str, record: dict, origin: Origin, fresh: set) -> None:
         uuid, seq = record["uuid"], origin.seq
         if self._deleted_later(kind, uuid, origin):
             return
-        stored = self.db.execute("SELECT seq, data FROM records WHERE type = ? AND uuid = ?", (kind, uuid)).fetchone()
-        if stored is not None and not newer(stored[0], seq):
+        stored = self.db.execute("SELECT seq, built, data FROM records WHERE type = ? AND uuid = ?", (kind, uuid)).fetchone()
+        if stored is not None and not newer(stored[0], stored[1], origin):
             return
         if kind == "exercise" and stored is not None:
             # Left out is unknown, not gone: Android sends a session without them when it ran out of time.
-            held = json.loads(stored[1])
+            held = json.loads(stored[2])
             record = {**record, **{k: held[k] for k in ("kcal", "meters") if k in held and k not in record}}
         if kind == "sleep" and isinstance(record.get("stages"), list):
             stages = [s for s in record["stages"]
@@ -267,25 +361,25 @@ class Store:
             # iOS derives a night's or a period's uuid from its first sample, so the same one can come back
             # under a new uuid. A stored one from the same source that overlaps it is an older copy. Not one
             # from this payload: the app can split a night into two sessions that overlap.
-            older = self._older_copies(kind, record, seq, fresh)
+            older = self._older_copies(kind, record, origin, fresh)
             if older is None:
                 return
             for other in older:
                 self.db.execute("DELETE FROM records WHERE type = ? AND uuid = ?", (kind, other))
-        self.db.execute("INSERT OR REPLACE INTO records VALUES (?, ?, ?, ?, ?)",
-                        (kind, uuid, seq, json.dumps(record), origin.source))
+        self.db.execute("INSERT OR REPLACE INTO records (type, uuid, seq, data, sender, built) VALUES (?, ?, ?, ?, ?, ?)",
+                        (kind, uuid, seq, json.dumps(record), origin.source, origin.built))
         fresh.add((kind, uuid))
 
-    def _older_copies(self, kind: str, record: dict, seq: int | None, fresh: set) -> list[str] | None:
+    def _older_copies(self, kind: str, record: dict, origin: Origin, fresh: set) -> list[str] | None:
         """The uuids of stored records this one replaces, or None when a newer one already covers its time."""
         mine, found = span(kind, record), []
-        for uuid, stored_seq, data in self.db.execute("SELECT uuid, seq, data FROM records WHERE type = ? AND uuid != ?",
+        for uuid, seq, built, data in self.db.execute("SELECT uuid, seq, built, data FROM records WHERE type = ? AND uuid != ?",
                                                       (kind, record["uuid"])).fetchall():
             other = json.loads(data)
             theirs = span(kind, other)
             if (kind, uuid) not in fresh and mine and theirs and other.get("source") == record.get("source") \
                     and mine[0] <= theirs[1] and theirs[0] <= mine[1]:
-                if not newer(stored_seq, seq):
+                if not newer(seq, built, origin):
                     return None
                 found.append(uuid)
         return found
@@ -301,14 +395,15 @@ class Store:
 
     def hrv(self) -> dict[str, list[dict]]:
         """Heart rate variability as one series per method, never mixed: Android's figure is RMSSD and the
-        iPhone's SDNN. A record says which in method; one that does not is read by the source of its
-        payload, and under unknown when that is another sender's."""
+        iPhone's SDNN. A record or a bucket says which in method; one that does not is read by the source
+        of its payload, and under unknown when that is another sender's."""
         out: dict[str, list[dict]] = {}
         with self.lock:
-            for data, sender in self.db.execute("SELECT data, sender FROM records WHERE type = 'heart_rate_variability'"):
-                record = json.loads(data)
-                method = record.get("method")
-                out.setdefault(method if isinstance(method, str) else HRV_METHOD.get(sender, "unknown"), []).append(record)
+            for table in ("records", "buckets"):
+                for data, sender in self.db.execute(f"SELECT data, sender FROM {table} WHERE type = 'heart_rate_variability'"):
+                    value = json.loads(data)
+                    method = value.get("method")
+                    out.setdefault(method if isinstance(method, str) else HRV_METHOD.get(sender, "unknown"), []).append(value)
         return out
 
 
@@ -387,7 +482,11 @@ class Handler(BaseHTTPRequestHandler):
         if protocol is not None and not (isinstance(protocol, str) and protocol.split(".")[0] == "1"):
             return self._reply(400, {"error": "unsupported protocol version"})
         if payload.get("test") is not True:  # a test ping carries no data
-            self.server.store.apply(payload, body)
+            try:
+                self.server.store.apply(payload, body)
+            except Exception:  # a fault here is ours, not the sender's: the app tries a 500 again, a closed socket says nothing
+                self.server.handle_error(self.request, self.client_address)
+                return self._reply(500, {"error": "the receiver failed on this payload"})
         self._reply(200, {}, payload)
 
     def do_GET(self) -> None:
@@ -410,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.log and self.command == "POST":
             # Counts only: the values are health data, and the request line can hold a token.
             source = (payload or {}).get("source")  # which sender, known or not
-            counts = " ".join(f"{k}={len(v)}" for k, v in (payload or {}).items() if isinstance(v, list))
+            counts = " ".join(f"{k}={len(v)}" for k, v in (payload or {}).items() if isinstance(v, list) and KEY.fullmatch(k))
             label = source if isinstance(source, str) and re.fullmatch(r"[a-z][a-z0-9_.-]{1,63}", source) else "-"
             print(f"{status} {self.headers.get('Content-Length', '-')} bytes {label} {counts}".rstrip(), flush=True)
 
@@ -460,7 +559,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.state:  # for vectors/check_receiver.py --state-command
         store = Store(args.db)
-        methods = {record["uuid"]: method for method, series in store.hrv().items() for record in series}
+        methods = {value.get("uuid", value.get("bucket_start")): method for method, series in store.hrv().items() for value in series}
         print(json.dumps({**store.state(), "hrv": methods}))
         return
     secret = args.secret.strip()

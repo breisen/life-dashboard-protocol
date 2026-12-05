@@ -1,6 +1,8 @@
 # n8n workflow
 
-[workflow.json](workflow.json) is a workflow of five nodes: a Webhook node on `POST /webhook/life-dashboard`, a Crypto node that makes the HMAC, a Code node that compares it with `X-Signature`, a Respond to Webhook node, and a Code node that hands the verified payload on. Your own nodes go after the last one.
+[workflow.json](workflow.json) is a forwarder for the Life Dashboard Protocol: it checks a request, answers it, and hands the verified payload to your own nodes. It stores nothing, so it is not a receiver, see [Forwarders, not receivers](../README.md#forwarders-not-receivers).
+
+It is a workflow of five nodes: a Webhook node on `POST /webhook/life-dashboard`, a Crypto node that makes the HMAC, a Code node that compares it with `X-Signature`, a Respond to Webhook node, and a Code node that hands the verified payload on. Your own nodes go after the last one.
 
 ## The raw body
 
@@ -27,15 +29,15 @@ The last node, **Verified payload: your nodes go after this**, gives one item pe
 |---|---|
 | `200` | A valid signature |
 | `401` | A missing or wrong signature |
-| `400` | A signed body that is not a JSON object, or has another major `protocol` |
+| `400` | A signed body that is not a JSON object as every receiver reads one, or has another major `protocol`: invalid UTF-8, nesting deeper than 64 levels, a number that fits no double (`1e400`), half a surrogate pair in a string (`"\ud800"`). n8n's own parser takes the last three, so the Code node checks them, see [Parsing the body](../../spec/transport.md#parsing-the-body) |
 | `422` | n8n's own answer to a body sent as `application/json` that is not JSON, before the workflow runs, signed or not |
 | `500` | The workflow failed, for example without a credential. The phone keeps the payload and tries again |
 
 ## Left to you
 
-- **Storing.** The workflow checks and answers. Records arrive again, so key what you store on `uuid`, and apply `deleted_records` first. See [behaviour.md](../../spec/behaviour.md).
+- **Storing.** The workflow checks and answers. Records arrive again, so key what you store on `uuid`, apply `deleted_records` first, and order what arrives late. See [behaviour.md](../../spec/behaviour.md). With a store behind it that does this, the two together are a receiver.
 - **The execution history.** n8n can keep the data of every execution, and here that is health data. This workflow is set to not save successful executions. Failed ones are kept the way your instance is set up.
 - **The size limit.** n8n accepts 16 MB per request by default (`N8N_PAYLOAD_SIZE_MAX`), which is enough.
 - **One phone per address.** `sequence` counts per install. Import the workflow once per phone, each with its own path and credential.
 
-Checked with n8n 2.41.6 against every case of the [vectors](../../vectors/README.md), see [How they are checked](../README.md#how-they-are-checked).
+Checked as a forwarder, on status only, with n8n 2.41.6 against the cases of the [vectors](../../vectors/README.md): all but the two bodies that n8n itself answers with `422`, see [How they are checked](../README.md#how-they-are-checked).

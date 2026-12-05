@@ -27,7 +27,7 @@ jobs:
   build:
     name: Build the image and run the vectors against it
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,8 +43,15 @@ jobs:
           tags: receiver:test
       # On the host's network, so the port only answers once the receiver listens. --init hands
       # the checker's SIGTERM to Python, which ignores it as the first process of a container.
-      - name: Every case of the vectors, against the container
-        run: python3 vectors/check_receiver.py --level may --start "docker run --rm --init --network host -e LIFE_DASHBOARD_SECRET receiver:test --host 127.0.0.1 --port {port} --db :memory:"
+      # Status and storage: the database is in the directory the checker makes for each case, and a
+      # second container reads it with --state. Both run as the runner's user, which owns that directory.
+      - name: Every case of the vectors against the container, status and storage
+        shell: bash
+        run: >
+          python3 vectors/check_receiver.py --level may
+          --start "docker run --rm --init --network host --user $(id -u) -v {dir}:/data -e LIFE_DASHBOARD_SECRET receiver:test --host 127.0.0.1 --port {port}"
+          --state-command "docker run --rm --user $(id -u) -v {dir}:/data receiver:test --state"
+          | tee container.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" container.txt
       - name: It stops on docker stop, and does not run as root
         run: |
           docker run -d --name receiver -e LIFE_DASHBOARD_SECRET=q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM receiver:test

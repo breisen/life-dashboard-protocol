@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createReceiver, LIMITS, MAX_BODY, Store } from "./receiver.ts";
+import { createReceiver, instant, LIMITS, MAX_BODY, Store } from "./receiver.ts";
 
 type Request = { body?: string; body_base64?: string; signature: string | null };
 type Case = {
@@ -24,6 +24,7 @@ type Exchange = { name: string; secret: string; request: Request; expect: { stat
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const cases: Case[] = read("../../vectors/payloads.json").cases;
 const exchanges: Exchange[] = read("../../vectors/answers/exchanges.json").cases;
+const malformed: { secret: string; requests: (Request & { about: string; status: number })[] } = read("../../vectors/malformed.json");
 
 type Post = (r: Request) => Promise<number>;
 
@@ -64,7 +65,7 @@ for (const c of cases) {
     assert.deepStrictEqual(store.state(), c.state);
     if (c.hrv) {
       // The method each heart rate variability record is read with, which the state does not show.
-      const read = Object.entries(store.hrv()).flatMap(([method, series]) => series.map((record) => [record.uuid, method]));
+      const read = [...store.hrv()].flatMap(([method, series]) => series.map((value) => [value.uuid ?? value.bucket_start, method]));
       assert.deepStrictEqual(Object.fromEntries(read), c.hrv);
     }
   });
@@ -168,6 +169,86 @@ test("a store file reads back, also one of an earlier version, and --state print
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a store file of version 1.2 reads back: its timestamps were seconds", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ldp-"));
+  try {
+    const path = join(dir, "store.json");
+    const [sync2101, sync2102] = named("deletion").requests.map((request) => JSON.parse(request.body!));
+    const deleted = instant(sync2102.timestamp)!;
+    const began = instant("2026-11-24T08:10:05.402Z")!;
+    // The meal of the case deletion, deleted by sync 2102 before a reinstall, and the first payload after it.
+    writeFileSync(path, JSON.stringify({
+      records: {}, days: {}, deleted: { nutrition: { [sync2101.nutrition[0].uuid]: { seq: null, at: Number(deleted) / 1e9 } } },
+      buckets: { steps: { "2026-11-20T07:00:00Z": { bucket_start: "2026-11-20T07:00:00Z", total: 5 } } },
+      applied: [], highest: { seq: 1, at: Number(began) / 1e9 },
+    }));
+    const store = new Store(path);
+    assert.deepStrictEqual(store.highest, { seq: 1, at: began, began: null });
+    assert.deepStrictEqual(store.deleted.get("nutrition")?.get(sync2101.nutrition[0].uuid), { seq: null, at: deleted });
+    // Sync 2101, built a quarter of an hour before the deletion: the meal stays deleted.
+    store.apply(sync2101, wire(named("deletion").requests[0]));
+    assert.equal("nutrition" in new Store(path).state().records, false);
+    assert.deepStrictEqual(new Store(path).state().buckets, { steps: { "2026-11-20T07:00:00Z": { bucket_start: "2026-11-20T07:00:00Z", total: 5 } } });
+    assert.deepStrictEqual(new Store(path).highest, store.highest);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// vectors/malformed.json: a few hundred bodies that no sender writes, posted to one receiver that
+// saves to a file. Every one gets the status the file says, never a closed connection, and the
+// receiver still answers afterwards (R39).
+test("every body gets an answer", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ldp-"));
+  try {
+    await withReceiver(malformed.secret, new Store(join(dir, "store.json")), async (post) => {
+      for (const [index, request] of malformed.requests.entries()) {
+        assert.equal(await post(request), request.status, `body ${index}: ${request.about}`);
+      }
+      assert.equal(await post(named("android-test-ping").requests[0]), 200);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fault while storing is answered: 500, which the app tries again", async (t) => {
+  const store = new Store();
+  store.apply = () => {
+    throw new Error("the disk is full");
+  };
+  const logged = t.mock.method(console, "error", () => {});
+  await withReceiver(SECRET, store, async (post) => {
+    assert.equal(await post(named("android-sync").requests[0]), 500);
+    assert.equal(await post(named("android-test-ping").requests[0]), 200);
+  });
+  assert.equal(logged.mock.callCount(), 1);
+});
+
+// payload.md, Times: the same table as in the Python test, so both receivers read a time alike.
+test("a time is read by the one grammar", () => {
+  const times: [unknown, bigint | null][] = [
+    ["2026-12-01T06:12:00Z", 1796105520_000000000n],
+    ["2026-12-01T06:12:00.5Z", 1796105520_500000000n],
+    ["2026-12-01T06:12:00.203417559Z", 1796105520_203417559n],
+    ["2026-12-01T07:12:00+01:00", 1796105520_000000000n],
+    ["2026-11-30T22:12:00.5-08:00", 1796105520_500000000n],
+    ["2026-12-01T06:12:00-00:00", 1796105520_000000000n],
+    ["1970-01-01T00:00:00Z", 0n],
+    ["1969-12-31T23:59:59.999999999Z", -1n],
+    ["0001-01-01T00:00:00Z", -62135596800_000000000n],
+    ["9999-12-31T23:59:59.999999999-23:59", 253402387139_999999999n],
+    ["2024-02-29T00:00:00Z", 1709164800_000000000n],
+    ...["2026-12-01T06:12:00", "2026-12-01 06:12:00Z", "2026-12-01t06:12:00z", "2026-12-01T06:12Z", "2026-12-01",
+      "20261201T061200Z", "2026-12-01T06:12:00+0100", "2026-12-01T06:12:00+01", "2026-12-01T06:12:00.Z",
+      "2026-12-01T06:12:00,5Z", "2026-12-01T06:12:00.2034175591Z", "2026-12-01T06:12:60Z", "2026-12-01T24:00:00Z",
+      "2026-02-30T06:12:00Z", "2023-02-29T06:12:00Z", "0000-01-01T00:00:00Z", "2026-12-01T06:12:00+24:00",
+      "2026-12-01T06:12:00+01:60", " 2026-12-01T06:12:00Z", "2026-12-01T06:12:00Z\n", "\uff12026-12-01T06:12:00Z",
+      "1796105520", 1796105520, null].map((text): [unknown, null] => [text, null]),
+  ];
+  for (const [text, nanoseconds] of times) assert.equal(instant(text), nanoseconds, JSON.stringify(text));
 });
 
 // Connections that send half a request head and then nothing.

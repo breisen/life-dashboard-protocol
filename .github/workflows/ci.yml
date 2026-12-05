@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: "3.15"
       - run: pip install -r vectors/requirements.txt
-      - name: payloads.json and senders.json are what generate.py builds
+      - name: payloads.json, senders.json and malformed.json are what generate.py builds
         run: python vectors/generate.py --check
       - name: Every payload vector validates against the schema
         run: python vectors/check_schema.py schema/payload.schema.json
@@ -40,7 +40,7 @@ jobs:
       - name: The answer vectors are the bytes their README names
         run: sha256sum -c SHA256SUMS
         working-directory: vectors/answers
-      - name: Links, payload examples and one version everywhere
+      - name: Links, payload examples, one version everywhere, every case in the table
         run: python .github/scripts/check_docs.py
 
   python:
@@ -86,6 +86,9 @@ jobs:
     name: check_receiver.py against both reference receivers, and check_sender.py
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash  # with pipefail, so a failing checker in front of tee fails the step
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -95,26 +98,33 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-      - name: Python receiver, every case, started by the checker
-        run: python vectors/check_receiver.py --level may --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db :memory:"
-      - name: TypeScript receiver, every case, started by the checker
-        run: python vectors/check_receiver.py --level may --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port}"
-      - name: Python receiver, every case with what it stores
+      # Status and storage: the run that shows a receiver conforms. Its last line has to say so.
+      - name: Python receiver, every case, status and storage
         run: >
           python vectors/check_receiver.py --level may
           --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db {dir}/receiver.db"
           --state-command "python receivers/python/receiver.py --db {dir}/receiver.db --state"
-      - name: TypeScript receiver, every case with what it stores
+          | tee python.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" python.txt
+      - name: TypeScript receiver, every case, status and storage
         run: >
           python vectors/check_receiver.py --level may
           --start "node receivers/typescript/receiver.ts --host 127.0.0.1 --port {port} --store {dir}/store.json"
           --state-command "node receivers/typescript/receiver.ts --store {dir}/store.json --state"
-      - name: TypeScript receiver started on its own, as in the example in vectors/README.md
+          | tee typescript.txt && grep -q "^Result: status and storage. This receiver passes the MUST cases" typescript.txt
+      # Status only: what a run against a URL or without a state command checks, and what it has to say about itself.
+      - name: Python receiver, every case, status only
+        run: >
+          python vectors/check_receiver.py --level may
+          --start "python receivers/python/receiver.py --host 127.0.0.1 --port {port} --db :memory:"
+          | tee status.txt && grep -q "^Result: status only" status.txt && ! grep -q "passes the MUST cases of" status.txt
+      - name: TypeScript receiver started on its own, as in the example in vectors/README.md, status only
         env:
           LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
         run: |
           node receivers/typescript/receiver.ts --host 127.0.0.1 --port 8765 &
           python vectors/check_receiver.py http://127.0.0.1:8765/ --wait 30 --level may
+      - name: Both receivers hold the same after the same requests, the malformed bodies included
+        run: python .github/scripts/compare_receivers.py
       # Standard library only here: the schema check is skipped, every other check runs.
       - name: check_sender.py against the sender vectors, without jsonschema
         run: python vectors/check_sender.py --vectors
