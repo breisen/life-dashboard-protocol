@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "spec": "1.1.0",
+  "spec": "1.2.0",
   "about": "Requests in the shape and bytes the Life Dashboard apps write, built by vectors/generate.py from the apps' documentation and code, not captured from a phone. With their X-Signature, the status a receiver answers, and what it holds afterwards. See vectors/README.md.",
   "signature": "X-Signature = \"sha256=\" + lowercase hex(HMAC-SHA256(key = secret as UTF-8, message = body as UTF-8))",
   "cases": [

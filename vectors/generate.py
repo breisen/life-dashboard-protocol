@@ -39,7 +39,7 @@ OUT = Path(__file__).with_name("payloads.json")
 SENDERS_OUT = Path(__file__).with_name("senders.json")
 VECTORS_VERSION = 3
 SENDER_VECTORS_VERSION = 1
-SPEC_VERSION = "1.1.0"
+SPEC_VERSION = "1.2.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
 SECRET = "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM"

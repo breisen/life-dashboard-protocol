@@ -6,9 +6,51 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [1.2.0] - 2026-12-05
+
+Opens the protocol to other senders and tightens it after an outside review. The Life Dashboard apps and receivers at the versions in [spec/README.md](spec/README.md#specification-and-app-versions) meet 1.2 as they are; a 1.1 receiver reads every 1.2 payload as before and conforms once it meets R25, R27 and R29 to R33 ([Rules added in 1.2](spec/README.md#rules-added-in-12)).
+
+### Added
+
+- `source` is open to other senders: `screen_time` is a Screen Time payload, every other value a health payload, and a sender that is not a Life Dashboard app uses an identifier of its own (S11, S16, R36).
+- Pairing: the fragment is the standard part, each sender has its own landing page, and `pairing.md` lists the known ones.
+- `method` (`rmssd` or `sdnn`) on `heart_rate_variability` (R28, S12, S17).
+- `relation_to_meal` and `meal_type` on `blood_glucose`, `body_position` and `measurement_location` on `blood_pressure`. No app sends them yet.
+- Plausible ranges in the schema (`minimum`, `maximum`, `exclusiveMinimum`). Receivers log a value outside one and do not reject the payload.
+- R25: a tombstone keeps the `timestamp` of the deleting payload, which decides where `sequence` cannot, so a replay after a new install does not bring a deleted record back.
+- R29, R30, S10: one way to parse a body. Invalid UTF-8, `NaN` and `Infinity` are refused with `400`, a byte order mark may be skipped, `"protocol": null` reads as absent.
+- R26, S8, S13: when plain HTTP is in order. R27, S9, S14: 32 random bytes for a generated secret, a warning for a short typed one. S15: a choice of record types per address.
+- R31 to R35 and R37 give a number to rules that were prose: `sequence` handling, buckets, fields kept when a newer copy leaves them out, a deleted iOS sleep stage, the local day of a record.
+- [GOVERNANCE.md](GOVERNANCE.md): who edits the specification and how decisions are made, how anyone, other senders included, proposes a field or a record type, how the maintainer of another implementation becomes a co-editor, and what 1.x promises: no breaking change within 1.x, a 2.0 announced at least 6 months before it is released, and security fixes for the latest 1.x. Implementations that pass the MUST cases may say they speak the Life Dashboard Protocol 1.x, with a badge.
+- **Vectors**: cases for the rules of 1.2: heartbeats, a deletion payload with a writeback block, buckets, fields a newer copy leaves out, a replay after a reinstall, bodies that are not JSON, `"protocol": null`, another sender's `source` and heart rate variability with `method`. `payloads.json` is version 3, with 51 cases.
+- `vectors/check_sender.py` checks one captured request of a sender, and `vectors/senders.json` holds 45 requests with the verdict it gives. `check_receiver.py --state-command` compares what a receiver stores with each case's `state`.
+- The reference receivers store buckets, and keep the payload's `source` with every record and day.
+- [examples/](examples/): a Node-RED flow and an n8n workflow that check `X-Signature` over the raw body and hand the verified payload on, checked against the vectors in CI.
+- The Python reference receiver as a container image, `ghcr.io/owen282000/life-dashboard-protocol-receiver`, published with every release for amd64 and arm64 with a provenance attestation.
+- Issue forms to propose a field or a record type and to report a sender or a receiver that disagrees with the specification. Questions go to Discussions.
+- README: how the protocol compares with Health Auto Export's JSON export, HC Webhook, Open Wearables, the Home Assistant app and Open mHealth with IEEE 1752.1.
+
+### Changed
+
+- One definition of a heartbeat: a health payload with a `writeback` block and nothing else to act on. A payload with a `writeback` block and deletions is a deletion payload.
+- A generated secret is at least 32 bytes, where `pairing.md` asked for 128 bits.
+- `security.md` explains why the signature has no timestamp, what a replay can still do after a new install, and how a receiver bounds slow connections.
+- Vector format: `since` on a case, `body_base64` next to `body`, `"valid": false` on a body no sender may write, `state.buckets`, and `hrv`. `check_receiver.py --wait` waits until the receiver answers a `GET`.
+- ADOPTERS.md: how to be listed, with the `check_receiver.py` recipe for CI. A project is listed only with its maintainer's consent.
+
 ### Clarified
 
 - The iPhone app rounds `body_mass_index.kilograms_per_square_meter` to 1 decimal ([platforms.md](spec/platforms.md)).
+
+### Fixed
+
+- `exercise-types.md`: iOS `stair_climbing` is a stair climbing machine (Android `stair_climbing_machine`, 69) and iOS `stairs` real stairs (Android `stair_climbing`, 68). The table had them the other way round.
+- The reference receivers keep a tombstone's `timestamp`, so a payload of an old install no longer brings a deleted record back after a reinstall (R25).
+- The reference receivers keep `kcal`, `meters` and `slots` that a newer copy leaves out (R34).
+- The reference receivers parse a body the same way: strict JSON in UTF-8, a byte order mark skipped, `"protocol": null` read as none (R29, R30). The Python one no longer accepted UTF-16 or dropped the connection on a `sequence` of `1e400`.
+- The Python reference receiver no longer stops answering next to 8 stalled connections. Both receivers have a deadline for the headers, the body and every read, and a limit on connections.
 
 ## [1.1.0] - 2026-12-05
 
@@ -40,7 +82,8 @@ The first written version. It describes what Life Dashboard for Android 1.36.0 a
 - **Vectors**: payload vectors built from the apps' documentation and code and checked against the schema, and the answer vectors copied from the Home Assistant integration.
 - **Reference receivers** in Python and TypeScript, tested against the vectors.
 
-[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.1.0...HEAD
+[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.2.0...HEAD
+[1.2.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.2.0
 [1.1.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.1.0
 [1.0.1]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.1
 [1.0.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.0

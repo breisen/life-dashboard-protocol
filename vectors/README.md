@@ -196,7 +196,7 @@ jobs:
   protocol:
     runs-on: ubuntu-latest
     env:
-      PROTOCOL: "1.1.0"
+      PROTOCOL: "1.2.0"
       # The secret most cases are signed with: a test value from payloads.json.
       LIFE_DASHBOARD_SECRET: q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM
     steps:
@@ -220,7 +220,7 @@ The other half: the sample payloads in your tests should be ones the apps can se
 
 ```sh
 pip install jsonschema==4.26.0 rfc3339-validator==0.1.4
-curl -fsSLO "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/1.1.0/schema/payload.schema.json"
+curl -fsSLO "https://raw.githubusercontent.com/owen282000/life-dashboard-protocol/1.2.0/schema/payload.schema.json"
 python3 -c 'import json, sys, jsonschema as j; v = j.Draft7Validator(json.load(open("payload.schema.json")), format_checker=j.Draft7Validator.FORMAT_CHECKER); [v.validate(json.load(open(p))) for p in sys.argv[1:]]' tests/payloads/*.json
 ```
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "spec": "1.1.0",
+  "spec": "1.2.0",
   "about": "Requests a sender could make, good and bad, built by vectors/generate.py. Each has the verdict of vectors/check_sender.py and the checks it fails. See vectors/README.md.",
   "cases": [
     {

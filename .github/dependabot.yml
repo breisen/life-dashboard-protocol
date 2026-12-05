@@ -45,3 +45,12 @@ updates:
       # The types follow the oldest Node the receiver supports, so it uses no newer API.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+
+  # The base image of the reference receiver's container, pinned by digest in examples/docker/Dockerfile.
+  - package-ecosystem: "docker"
+    directory: "/examples/docker"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"
+      include: "scope"

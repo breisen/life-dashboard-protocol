@@ -1,6 +1,6 @@
 # Releasing
 
-For the maintainer: how a version of the specification is tagged and published. Nothing is built, so there is no release workflow.
+For the maintainer: how a version of the specification is tagged and published. The specification itself is not built. A tag does publish one artifact: the container image of the Python reference receiver, `ghcr.io/owen282000/life-dashboard-protocol-receiver`, for amd64 and arm64 with a provenance attestation, by [docker.yml](.github/workflows/docker.yml).
 
 ## Version tags
 
@@ -27,6 +27,7 @@ The version is written in these places, and CI (`.github/scripts/check_docs.py`)
    ```
 
 5. Create the GitHub release on the tag, with the changelog section as its notes.
+6. Check that the image workflow published the tag. The first time only: make the package public in its settings on GitHub (Packages, Package settings, Change visibility).
 
 Once, in the repository settings: switch on immutable releases, so a published version cannot be changed afterwards, and private vulnerability reporting for [SECURITY.md](SECURITY.md).
 
