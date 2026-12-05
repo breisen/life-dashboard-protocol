@@ -1,0 +1,86 @@
+[
+    {
+        "id": "5c1d0a9e7b3f4a21",
+        "type": "tab",
+        "label": "Life Dashboard Protocol",
+        "disabled": false,
+        "info": "Receives the POST of the Life Dashboard Protocol, checks X-Signature over the raw body and hands the verified payload on.\n\nSet LIFE_DASHBOARD_SECRET in the environment of Node-RED, or under Environment Variables of this flow.\n\nhttps://github.com/owen282000/life-dashboard-protocol",
+        "env": []
+    },
+    {
+        "id": "a3f8c2d15e6b4790",
+        "type": "http in",
+        "z": "5c1d0a9e7b3f4a21",
+        "name": "POST /life-dashboard, raw body",
+        "url": "/life-dashboard",
+        "method": "post",
+        "upload": false,
+        "skipBodyParsing": true,
+        "swaggerDoc": "",
+        "x": 170,
+        "y": 120,
+        "wires": [
+            [
+                "d27b9e4f1a6c3058"
+            ]
+        ]
+    },
+    {
+        "id": "d27b9e4f1a6c3058",
+        "type": "function",
+        "z": "5c1d0a9e7b3f4a21",
+        "name": "Verify X-Signature",
+        "func": "// Life Dashboard Protocol: check X-Signature over the raw body, then parse it.\n// Output 1: the verified payload, for your own nodes. Output 2: the HTTP response.\nconst answer = (status) => {\n    msg.statusCode = status;\n    msg.payload = {};\n    return msg;\n};\n\nconst secret = env.get(\"LIFE_DASHBOARD_SECRET\");\nif (typeof secret !== \"string\" || secret === \"\") {\n    node.error(\"LIFE_DASHBOARD_SECRET is not set, so nothing is accepted\");\n    return [null, answer(500)];\n}\n\n// The signature covers the bytes as they arrived. A body that Node-RED parsed\n// and wrote again has other bytes, so the HTTP In node must hand over a Buffer.\nconst raw = msg.payload;\nif (!Buffer.isBuffer(raw)) {\n    node.error('Tick \"Do not parse request body\" in the HTTP In node');\n    return [null, answer(500)];\n}\n\nconst presented = msg.req.headers[\"x-signature\"];\nconst expected = Buffer.from(\"sha256=\" + crypto.createHmac(\"sha256\", Buffer.from(secret, \"utf8\")).update(raw).digest(\"hex\"), \"utf8\");\nconst given = Buffer.from(typeof presented === \"string\" ? presented : \"\", \"utf8\");\nif (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {\n    return [null, answer(401)];\n}\n\n// Only now is the body read. Invalid UTF-8 and anything that is not a JSON object get 400.\nlet payload;\ntry {\n    payload = JSON.parse(new util.TextDecoder(\"utf-8\", { fatal: true }).decode(raw));\n} catch (error) {\n    return [null, answer(400)];\n}\nif (payload === null || typeof payload !== \"object\" || Array.isArray(payload)) {\n    return [null, answer(400)];\n}\n\n// No \"protocol\" means 1.x. Another major version is not read as 1.x.\nconst protocol = payload.protocol;\nif (protocol !== undefined && protocol !== null && !(typeof protocol === \"string\" && protocol.split(\".\")[0] === \"1\")) {\n    return [null, answer(400)];\n}\n\n// A test ping proves the address and the secret: answer it, pass nothing on.\nif (payload.test === true) {\n    return [null, answer(200)];\n}\n\nreturn [{ payload: payload, source: payload.source }, answer(200)];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [
+            {
+                "var": "crypto",
+                "module": "crypto"
+            }
+        ],
+        "x": 430,
+        "y": 120,
+        "wires": [
+            [
+                "e91a4c7d2b5f6083"
+            ],
+            [
+                "b64e1f9a3c7d2850"
+            ]
+        ]
+    },
+    {
+        "id": "e91a4c7d2b5f6083",
+        "type": "debug",
+        "z": "5c1d0a9e7b3f4a21",
+        "name": "Verified payload: your nodes go here",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 730,
+        "y": 80,
+        "wires": []
+    },
+    {
+        "id": "b64e1f9a3c7d2850",
+        "type": "http response",
+        "z": "5c1d0a9e7b3f4a21",
+        "name": "2xx, 400, 401 or 500",
+        "statusCode": "",
+        "headers": {
+            "content-type": "application/json"
+        },
+        "x": 680,
+        "y": 160,
+        "wires": []
+    }
+]

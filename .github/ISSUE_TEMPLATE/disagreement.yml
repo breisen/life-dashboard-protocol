@@ -1,0 +1,63 @@
+name: A sender or receiver disagrees with the specification
+description: An app, a receiver or a reference receiver does something else than the specification says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The specification leads. Where an implementation differs, either the implementation has a bug or the text is wrong, and this issue settles which. For a problem in the text alone, use "Specification problem". Never paste a secret, and replace health values.
+  - type: input
+    id: implementation
+    attributes:
+      label: Implementation and version
+      description: The sender or the receiver that differs.
+      placeholder: "Life Dashboard for Android 1.36.0, or my receiver at commit abc1234"
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: Its role
+      options:
+        - Sender
+        - Receiver
+        - Reference receiver in this repository
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule or section
+      description: The number in the Conformance list, or the document and heading.
+      placeholder: "R8, or spec/behaviour.md, Deletions"
+    validations:
+      required: true
+  - type: textarea
+    id: specification
+    attributes:
+      label: What the specification says
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: What the implementation does
+      description: The status it answers, what it stores, or what it sends.
+    validations:
+      required: true
+  - type: textarea
+    id: body
+    attributes:
+      label: The request body, or the part that matters
+      description: Keep the key order and number formats as they arrived. A case of vectors/payloads.json that shows it is even better, by name.
+      render: json
+  - type: dropdown
+    id: change
+    attributes:
+      label: Which should change, in your view
+      options:
+        - The implementation
+        - The specification
+        - Not sure
+    validations:
+      required: true

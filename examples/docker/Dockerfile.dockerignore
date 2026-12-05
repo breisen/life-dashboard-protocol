@@ -1,0 +1,3 @@
+# The image needs one file. Keep the rest out of the build context.
+*
+!receivers/python/receiver.py

@@ -1,5 +1,5 @@
 name: Specification problem
-description: The specification, the schema or a vector is wrong, unclear, or differs from what an app sends
+description: The specification, the schema or a vector is wrong, unclear or contradicts itself
 labels: [bug]
 body:
   - type: input
@@ -19,8 +19,9 @@ body:
   - type: input
     id: app
     attributes:
-      label: App and version, if you compared with real traffic
-      placeholder: "Android 1.36.0, or iOS 1.15.0"
+      label: Sender and version, if you compared with real traffic
+      description: When an app or a receiver does something else than the text says, use "A sender or receiver disagrees with the specification".
+      placeholder: "Life Dashboard for Android 1.36.0, or for iPhone 1.15.0"
   - type: textarea
     id: body
     attributes:

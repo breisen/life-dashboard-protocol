@@ -26,6 +26,10 @@
   <a href="vectors/">Test&nbsp;vectors</a>
   &nbsp;·&nbsp;
   <a href="receivers/">Reference&nbsp;receivers</a>
+  &nbsp;·&nbsp;
+  <a href="examples/">Examples</a>
+  &nbsp;·&nbsp;
+  <a href="#why-a-protocol-and-how-it-compares">Compare</a>
 </p>
 
 <!-- life-dashboard:nav -->
@@ -36,7 +40,7 @@
 
 Your health data is on your phone. This protocol takes it from there straight to a server you run, with no service in between. The phone signs each request with the secret you set, and the format is written down here, so you can build your own receiver.
 
-The Life Dashboard app, on Android and on iPhone, reads steps, sleep, heart rate, workouts, weight and dozens of other types from the phone and posts what changed to a URL the user enters. This repository is the specification of that request: the format, the signature and the rules a receiver follows. It describes what the apps send today.
+The Life Dashboard app, on Android and on iPhone, reads steps, sleep, heart rate, workouts, weight and dozens of other types from the phone and posts what changed to a URL the user enters. This repository is the specification of that request: the format, the signature and the rules a receiver follows. It describes what the apps send today, and it is not theirs alone: any app may send it under its own `source`, and anyone may propose a field or a record type. [GOVERNANCE.md](GOVERNANCE.md) says how that is decided and what stays stable.
 
 ## Who it is for
 
@@ -46,6 +50,8 @@ People who build their own receiver:
 - a script that fills a database
 - a workflow in n8n or Node-RED
 - a dashboard
+
+And people who build a sender: an app that reads health data on a phone, a watch or a scale, and wants to reach every receiver that speaks the protocol without an integration for each. A sender that is not a Life Dashboard app names itself in `source` and follows the sender rules in the [Conformance](spec/README.md#conformance) list. It is as welcome as a receiver.
 
 If you only want sensors in Home Assistant or graphs in Grafana, use one of the [implementations](#implementations) instead.
 
@@ -102,6 +108,8 @@ To write a receiver, follow the reading order in [Start here](spec/README.md#sta
 | [JSON Schema](schema/payload.schema.json) | A schema for every request body |
 | [Test vectors](vectors/) | Bodies, secrets and signatures to run your receiver against |
 | [Check your receiver in CI](vectors/README.md#check-your-receiver-in-ci) | A script that posts the vectors to your running receiver, with an example workflow |
+| [Examples](examples/) | A Node-RED flow, an n8n workflow and the reference receiver as a container image |
+| [Governance](GOVERNANCE.md) | Who decides, how to propose a field, and what 1.x promises |
 
 ## Implementations
 
@@ -112,12 +120,62 @@ To write a receiver, follow the reading order in [Start here](spec/README.md#sta
 | Receiver | [Life Dashboard for Home Assistant](https://github.com/owen282000/life-dashboard-ha) | Sensors and long-term statistics |
 | Receiver | [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) | Postgres and Grafana, with Docker Compose or Helm |
 | Receiver | [Reference receivers](receivers/) in Python and TypeScript | Small, without dependencies, tested against the vectors. A place to start your own |
+| Receiver | [Node-RED flow and n8n workflow](examples/) | Check the signature, answer, and hand the payload to your own nodes |
 
-Projects by others that are built on the protocol are in [ADOPTERS.md](ADOPTERS.md). Add yours with a pull request.
+The Python reference receiver also runs as a container, from release 1.2.0 on. [examples/docker](examples/docker/) has the details:
+
+```sh
+export LIFE_DASHBOARD_SECRET="$(openssl rand -hex 32)"    # the app needs the same one
+docker run -d -e LIFE_DASHBOARD_SECRET -p 8765:8765 -v life-dashboard-data:/data ghcr.io/owen282000/life-dashboard-protocol-receiver:1
+```
+
+Projects by others that are built on the protocol are in [ADOPTERS.md](ADOPTERS.md). Add yours with a pull request. Every sender in this table is a Life Dashboard app: there is no sender by someone else yet, and the first one is welcome.
+
+## Why a protocol, and how it compares
+
+Several projects move health data from a phone to a server of your own, and each has its own documented format. This repository is a format without an app attached to it: a specification with numbered requirements, a schema, test vectors that say what a receiver holds afterwards, a written promise about what can change within 1.x, and room for senders and receivers by other people. Whether you need that depends on what you build.
+
+The table says what each project's own documentation states, read on 5 December 2026. "Not described" means that documentation does not mention it, not that it cannot be done. A correction is welcome as an issue or a pull request.
+
+| | What it is | Published format | Request signing | Deletions | History | Platforms | Tests for implementers |
+|---|---|---|---|---|---|---|---|
+| **Life Dashboard Protocol** | A specification for a signed JSON `POST` from a phone app to a server the user runs | Specification under CC BY 4.0 with a JSON Schema, versioned with semver | HMAC-SHA256 over the body, in `X-Signature` | `deleted_records`, by `uuid` | A backfill of 30 days to 5 years or everything, in windows of 72 hours | Android (Health Connect) and iPhone (Apple Health) | Vectors with the expected status and stored state, and a script that posts them to a running receiver |
+| **Health Auto Export**, JSON export | The JSON an app for iPhone and iPad sends to a REST API, among other destinations | Described per data type in the app's Help Center, in a Version 1 and a Version 2 | Not described. Custom HTTP headers, such as a bearer token | Not described | A manual upload between a start and an end date. Automations send a period, such as since the last sync or the previous 7 days | iPhone and iPad (Apple Health) | Not described |
+| **HC Webhook** | The JSON `POST`, or Protobuf over gRPC, an open source Android app sends to webhooks | Field tables and a `.proto` file (`hcwebhook.v1`) in the repository. Field names and units follow the app version | "No built-in signature scheme". Custom headers | A `deleted` list, by Health Connect record id | A rolling 48 hours, plus records edited or written later. A chosen time range reads that whole range | Android (Health Connect). Its README also links an iPhone app. The format reference is written for the Android app | Example gRPC servers in four languages |
+| **Open Wearables** | A self-hosted platform: a server and a database that collect from cloud providers and, through its SDKs, from phones, and serve the data through one REST API | An OpenAPI document of its API, MIT licence. Phone data goes to an endpoint of that platform | Phone uploads carry an access token. The webhooks it sends out are signed | Not described for phone uploads | The SDK setting `syncDaysBack`, with 0 for everything. Health Connect goes back 30 days | Android (Health Connect, Samsung Health) and iPhone (Apple Health), next to cloud providers | Not described |
+| **Home Assistant app**, health sensors | Sensors in the official Home Assistant app, sent to Home Assistant | Not a format for other receivers | Not applicable | Not applicable: a sensor holds its latest value | No past data: a sensor reports a total since midnight, the most recent reading or last night | Android (Health Connect) and iPhone and iPad (Apple Health) | Not applicable |
+| **Open mHealth** and **IEEE 1752.1** | A data format: JSON schemas for single measures. IEEE 1752.1-2021 standardises those for metadata, sleep and physical activity | Schemas under Apache-2.0, and an IEEE standard | Not part of the schemas. Open mHealth's data point API uses OAuth 2.0 | The data point API can delete a data point | Not covered | Not tied to a platform | Sample data that must pass or fail each schema, with a validator |
+
+Sources:
+
+- Health Auto Export: [export format](https://help.healthyapps.dev/en/health-auto-export/export-format), [REST API automation](https://help.healthyapps.dev/en/health-auto-export/automations/rest-api) and its [documentation repository](https://github.com/Lybron/health-auto-export)
+- HC Webhook: [docs/webhook.md](https://github.com/mcnaveen/health-connect-webhook/blob/main/docs/webhook.md) and the [README](https://github.com/mcnaveen/health-connect-webhook#readme)
+- Open Wearables: the [README](https://github.com/the-momentum/open-wearables#readme), [mobile SDK](https://docs.openwearables.io/sdk), [SDK integration](https://docs.openwearables.io/sdk/integration), [historical data](https://docs.openwearables.io/providers/historical-data) and [webhooks](https://docs.openwearables.io/api-reference/guides/webhooks)
+- Home Assistant app: [sensors](https://companion.home-assistant.io/docs/core/sensors/), under Apple Health sensors and Health Connect sensors
+- Open mHealth and IEEE 1752.1: the [schema repository](https://github.com/openmhealth/schemas), [IEEE 1752.1-2021](https://standards.ieee.org/ieee/1752.1/6982/), the [IEEE 1752 repository](https://opensource.ieee.org/omh/1752) and the [data point API](https://github.com/openmhealth/omh-dsu-ri#readme)
+
+Where the others are ahead:
+
+- **Health Auto Export** exports data this protocol has no record type for, such as ECG, medications, symptoms, State of Mind and workout routes.
+- **HC Webhook** can also deliver as Protobuf over gRPC, and can serve the data from the phone over a local HTTP API.
+- **Open Wearables** also collects from cloud accounts such as Garmin, Oura and Whoop, and it stores and serves the data. This protocol is only the delivery from a phone.
+- **The Home Assistant app** needs no second app and no receiver. When the latest value per sensor is enough, it is already there.
+- **IEEE 1752.1** is a standard of a standards body. This protocol has one editor, see [GOVERNANCE.md](GOVERNANCE.md). The standard also answers another question: how a measure is written down, not how it travels.
+
+This protocol is new: 1.0.0 is from 4 December 2026, and [ADOPTERS.md](ADOPTERS.md) lists no project by others yet.
 
 ## Versioning
 
 The specification follows semantic versioning: a minor version only adds optional fields, record types and values, and anything that could break a receiver is a major version. Version 1.0 describes Android app 1.36.0 and iOS app 1.15.0 and later. See [spec/README.md](spec/README.md#versioning) and the [changelog](CHANGELOG.md).
+
+What 1.x promises is in [GOVERNANCE.md](GOVERNANCE.md#what-1x-promises): no breaking change within 1.x, a 2.0 announced at least 6 months ahead, and security fixes for the latest 1.x.
+
+## Questions and proposals
+
+- A question, or an idea that is not a proposal yet: [Discussions](https://github.com/owen282000/life-dashboard-protocol/discussions).
+- A field or a record type you want, for the Life Dashboard apps or for a sender of your own: [propose it](https://github.com/owen282000/life-dashboard-protocol/issues/new?template=proposal.yml).
+- An app or a receiver that does something else than the text says, or a problem in the text: [open an issue](https://github.com/owen282000/life-dashboard-protocol/issues/new/choose).
+- How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Part of Life Dashboard
 

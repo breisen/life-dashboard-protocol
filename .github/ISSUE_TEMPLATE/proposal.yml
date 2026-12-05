@@ -1,0 +1,52 @@
+name: Propose a field or record type
+description: Something a sender should be able to send that the specification does not have yet. Anyone may propose, also for a sender that is not a Life Dashboard app
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A proposal enters the specification in a minor version, before any app sends it. [GOVERNANCE.md](https://github.com/owen282000/life-dashboard-protocol/blob/main/GOVERNANCE.md#what-a-proposal-needs) says what it needs and how it is decided. An idea that is not this far yet is welcome in [Discussions](https://github.com/owen282000/life-dashboard-protocol/discussions).
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: What a receiver can do with it that it cannot do now.
+    validations:
+      required: true
+  - type: textarea
+    id: platforms
+    attributes:
+      label: Platforms and their native types
+      description: The Health Connect record type and the HealthKit type it comes from, with their units and enums. Say so when a platform does not have it, or when it comes from another device or service.
+      placeholder: |
+        Android: Health Connect BloodGlucoseRecord.relationToMeal (general, fasting, before meal, after meal)
+        iOS: HKMetadataKeyBloodGlucoseMealTime (preprandial, postprandial)
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example JSON
+      description: The key, its fields with types and units, and which are optional, as it would stand in a payload. Use made-up values.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: sender
+    attributes:
+      label: Who would send it
+      description: The app or device that would send it, and whether you maintain it or would write the change.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: Why a receiver written for an earlier 1.x keeps working. A new optional field or a new top-level key is safe. A change in the meaning, the type or the unit of something that exists is not, and waits for 2.0.
+    validations:
+      required: true
+  - type: textarea
+    id: receiver
+    attributes:
+      label: What a receiver has to do with it
+      description: Optional. Anything beyond storing it by `uuid`, such as replacing an earlier record or merging per day. That needs a vector.

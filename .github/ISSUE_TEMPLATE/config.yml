@@ -1,12 +1,15 @@
 # The apps and the receivers have their own trackers; this one is for the specification.
 blank_issues_enabled: false
 contact_links:
+  - name: A question, or an idea that is not a proposal yet
+    url: https://github.com/owen282000/life-dashboard-protocol/discussions
+    about: How to build a receiver or a sender, what a field means, whether something fits the protocol. Discussions is the place to ask.
   - name: The Android app
     url: https://github.com/owen282000/life-dashboard-companion-app/issues
-    about: Syncing, Health Connect and screen time, or a field you want an Android phone to send.
+    about: Syncing, Health Connect and screen time on Android. A field you want a phone to send is a proposal here.
   - name: The iOS app
     url: https://github.com/owen282000/life-dashboard-companion-app-ios/issues
-    about: Apple Health, or a field you want an iPhone to send.
+    about: Apple Health and syncing on an iPhone. A field you want a phone to send is a proposal here.
   - name: The Home Assistant integration
     url: https://github.com/owen282000/life-dashboard-ha/issues
     about: Sensors, statistics and pairing in Home Assistant.

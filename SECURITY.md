@@ -1,10 +1,10 @@
 # Security policy
 
-This repository holds a specification, a schema, test vectors and two small reference receivers. A security problem here is a flaw in the design, or in code that people copy. What the protocol protects and what it does not is in [spec/security.md](spec/security.md).
+This repository holds a specification, a schema, test vectors, two small reference receivers and a few examples. A security problem here is a flaw in the design, or in code that people copy or run. What the protocol protects and what it does not is in [spec/security.md](spec/security.md).
 
 ## Supported versions
 
-The latest 1.x version of the specification, and the reference receivers on `main`.
+The latest 1.x version of the specification, and the reference receivers and the examples on `main`, with the container image of the latest release. A flaw in the design is fixed in the latest 1.x, as [GOVERNANCE.md](GOVERNANCE.md#what-1x-promises) promises.
 
 ## Reporting a vulnerability
 
@@ -28,8 +28,9 @@ The project has one maintainer and no bug bounty.
 - **Pairing.** The secret leaving the part of the pairing link after the `#`, or a link that makes an app send to an address or with a secret the user did not see. See [pairing.md](spec/pairing.md).
 - **The signed answer.** An answer that can be forged, or replayed for another request, under the rules of [answers.md](spec/answers.md).
 - **The reference receivers.** Anything parsed or stored before the signature check, a comparison that leaks how much of a signature was right, a way to make them hold memory or threads without sending a body, or health data or the secret in their output.
+- **The examples.** A way to get the Node-RED flow or the n8n workflow in [examples/](examples/) to hand on a payload whose signature does not match, or anything in the [container image](examples/docker/) that exposes the database or the secret.
 - **A vector that teaches the wrong thing.** A case in `vectors/` whose expected status or state makes a receiver accept what it should refuse.
 
 Known and by design in 1.x, see [spec/security.md](spec/security.md#replay): the signature covers the body only, without a timestamp or nonce, so a captured request verifies again later. A receiver that deduplicates on `uuid` stores the records it re-delivers once. Old timestamps are legitimate (the outbox, a backfill), so a receiver cannot refuse a payload for its age.
 
-Out of scope here, each with its own policy: the [Android app](https://github.com/owen282000/life-dashboard-companion-app/security/policy), the [iOS app](https://github.com/owen282000/life-dashboard-companion-app-ios/security/policy), the [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha/security/policy) and the [Stack](https://github.com/owen282000/life-dashboard-stack/security/policy).
+Out of scope here, each with its own policy: the [Android app](https://github.com/owen282000/life-dashboard-companion-app/security/policy), the [iOS app](https://github.com/owen282000/life-dashboard-companion-app-ios/security/policy), the [Home Assistant integration](https://github.com/owen282000/life-dashboard-ha/security/policy) and the [Stack](https://github.com/owen282000/life-dashboard-stack/security/policy). A sender or a receiver by someone else is reported to its own maintainer; a flaw it shares with the design is in scope here.
