@@ -35,9 +35,6 @@ from jsonschema import Draft7Validator
 
 ROOT = Path(__file__).resolve().parents[2]
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
-# Canonical exercise names of the 1.4 text that vectors/check_sender.py holds already. Take a name
-# out once the table of spec/exercise-types.md has it; the check passes either way.
-AHEAD_OF_THE_TABLE = {"core_training"}
 FENCE = re.compile(r"^(?:<!-- schema: (\w+) -->\n)?```json\n(.*?)^```", re.M | re.S)
 
 
@@ -178,11 +175,10 @@ def check_exercise_types() -> int:
     sys.modules["check_sender"] = module  # its NamedTuple looks its module up by name
     spec.loader.exec_module(module)
     held = set(module.EXERCISE_TYPES)
-    differ = (listed ^ held) - (AHEAD_OF_THE_TABLE - listed)
+    differ = listed ^ held
     for name in sorted(differ):
         print(f"{name}: in {'spec/exercise-types.md' if name in listed else 'vectors/check_sender.py'} only")
-    print(f"{len(listed)} canonical exercise names in spec/exercise-types.md, {len(differ)} that differ from check_sender.py"
-          + (f"; {len(AHEAD_OF_THE_TABLE - listed)} in the checker ahead of the table." if AHEAD_OF_THE_TABLE - listed else "."))
+    print(f"{len(listed)} canonical exercise names in spec/exercise-types.md, {len(differ)} that differ from check_sender.py.")
     return len(differ)
 
 

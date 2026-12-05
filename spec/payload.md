@@ -76,7 +76,7 @@ A request is one of these. The table is for reading a body; a receiver does not 
 
 | Field | Type | Present |
 |---|---|---|
-| `timestamp` | date-time | Always: when the payload was built. Receivers order payloads by it where `sequence` cannot (R25, R38), so it follows the grammar under [Times](#times) to the letter |
+| `timestamp` | date-time | Always: when the payload was built, on the phone's clock. Receivers order payloads by it where `sequence` cannot (R25, R38), so it follows the grammar under [Times](#times) to the letter. A receiver does not take it past its own clock: it orders by the earlier of the two, the [effective time](behaviour.md#effective-time) (R41) |
 | `app_version` | string | Always, except on a test ping from Android before 1.22.0: the sender's own version, such as `"1.36.0"`. Any string: each sender numbers its own releases |
 | `source` | string | Always: `health_connect` (Android, health data), `healthkit_ios` (iOS, health data), `screen_time` (screen time), or another sender's own value: [The source field](#the-source-field) |
 | `timezone` | string | Sync, deletion, backfill and Screen Time payloads: the phone's IANA time zone when the payload was built, such as `"Europe/Amsterdam"` |
@@ -191,11 +191,12 @@ As one regular expression, matched against the whole string. It leaves two check
 
 **What a sender writes.** An instant in UTC with `Z` (S5). Android writes no fraction or one of 3, 6 or 9 digits, iOS whole seconds. Only `slots[].start` carries an offset.
 
-**What a receiver does.** A receiver that compares times, to recognise a new install (R19), for a tombstone (R25), for a payload of an earlier install (R38) or for nights that overlap (R21), reads them by this grammar and no other (R40):
+**What a receiver does.** A receiver that compares times, to recognise a new install (R19), for a tombstone (R25), for a payload of an earlier install (R38), for an effective time (R41) or for nights that overlap (R21), reads them by this grammar and no other (R40):
 
 - A time is the instant it names. `2026-12-01T07:12:00+01:00` and `2026-12-01T06:12:00Z` are equal, and a time with an offset from a sender that should have written `Z` is still read.
 - Compare the instants, never the strings, and to the last digit: `06:12:00.000000001Z` is later than `06:12:00Z`. Keep the whole seconds and the nanoseconds as two integers. A floating-point number of seconds, or a JavaScript `Date`, which stops at milliseconds, calls two different times equal, and then two receivers disagree on which payload is the later one.
-- A string that does not match, or a value that is not a string, is a missing time. The receiver does not guess what was meant and does not reject the payload for it. A missing time is not earlier or later than any other.
+- A string that does not match, or a value that is not a string, is a missing time. The receiver does not guess what was meant and does not reject the payload for it. A missing time is not earlier or later than any other, and a payload whose `timestamp` is missing has no [effective time](behaviour.md#effective-time).
+- A `timestamp` that reads well and lies in the future is not a missing time. The receiver's own clock at arrival takes its place where payloads are ordered (R41), and the payload is applied.
 - A general date parser reads more than this grammar: JavaScript's `Date.parse` takes a time without a zone as local time, and Python's `datetime.fromisoformat` takes a space for the `T`. Check the form first, then compute the instant.
 
 ### Which day a record belongs to
@@ -226,7 +227,7 @@ What a receiver SHOULD do (R37):
 - To give a record a local day, use the record's own offset when it is present: 23:10 UTC with `+01:00` is 00:10 on 1 December. Without one, use the payload's `timezone`, knowing that it is where the phone was when it built the payload: in the example that gives 30 November.
 - Never use the UTC date. For anyone east or west of Greenwich it moves the evening or the early morning to the wrong day.
 
-A receiver that knows the user's home zone from its own settings MAY use that instead of `timezone`.
+A receiver that knows the user's home zone from its own settings can use that instead of `timezone`.
 
 ### Plausible ranges
 

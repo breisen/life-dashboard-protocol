@@ -5,7 +5,7 @@ What the sender does over time, and what a receiver does with it: the same recor
 ## Contents
 
 - [Receiver algorithm](#receiver-algorithm)
-- [One sender per address](#one-sender-per-address)
+- [One install per address](#one-install-per-address)
 - [Records and uuid](#records-and-uuid)
 - [Sequence and ordering](#sequence-and-ordering)
 - [The outbox](#the-outbox)
@@ -18,40 +18,56 @@ What the sender does over time, and what a receiver does with it: the same recor
 
 ## Receiver algorithm
 
-A receiver that stores records and days does this for every request. Steps 1 to 4 carry MUSTs of [Conformance](README.md#conformance); steps 5 and 6 are the SHOULDs R14, R17 to R19 and R34, with the MUSTs R25, R31, R38 and R40 that go with them, which the [vectors](../vectors/) expect as well.
+A receiver that stores records and days does this for every request. Steps 1 to 4 carry MUSTs of [Conformance](README.md#conformance); steps 5 and 6 are the SHOULDs R14, R17 to R19 and R34, with the MUSTs R25, R31, R38, R40, R41 and R43 that go with them, which the [vectors](../vectors/) expect as well.
 
-1. Read the body with a size limit and a timeout. Verify `X-Signature` over the raw bytes (R1 to R3). The address the request came to says which phone it is from (R32).
-2. Parse the body as strict JSON in UTF-8, at most 64 levels deep, and respond with `400` to a body that is not (R29, R39, [transport.md](transport.md#parsing-the-body)). Whatever the body holds, respond (R39). Read `"protocol": null` as no `protocol` (R30). When `protocol` is present and its major is not `1`, respond with `400` and stop (R11, R16).
+1. Read the body with a size limit and a timeout, and note your own clock: the arrival time (R41). Verify `X-Signature` over the raw bytes (R1 to R3). The address the request came to says which install it is from (R32).
+2. Parse the body as strict JSON in UTF-8, at most 64 levels deep and without a name that stands twice in one object, and respond with `400` to a body that is not (R29, R39, R42, [transport.md](transport.md#parsing-the-body)). Whatever the body holds, respond (R39). Read `"protocol": null` as no `protocol` (R30). When `protocol` is present and its major is not `1`, respond with `400` and stop (R11, R16).
 3. When `"test": true`, or the body is a heartbeat, store nothing and respond with `2xx` (R6). A heartbeat has a `writeback` block and nothing to store; a payload with a `writeback` block and deletions goes on to step 4.
 4. Apply `deleted_records` first, then the records, upserting on `uuid` per record type (R7, R8). Ignore what you do not know (R4).
 5. Let `sequence` decide every conflict, with these rules:
    - Read `sequence` only when it is a whole number from 0 to 9007199254740991 (R31), and a time only by the one [grammar](payload.md#times) (R40). Anything else is missing.
-   - Keep with every stored record, day and Screen Time day the `sequence` and the `timestamp` of the payload it came from (R38).
-   - Keep every deletion as a tombstone: record type, `uuid`, `sequence`, and the `timestamp` of the payload that deleted the record (R18, R25).
-   - A record or a day replaces the stored one unless the stored one came from a payload with a higher `sequence`. A payload without `sequence` applies (R31).
-   - A payload of an earlier install is ordered by `timestamp` instead of `sequence`: it does not replace or delete what came from a payload with a later `timestamp` (R38).
-   - A record whose `uuid` has a tombstone with a higher `sequence` stays deleted. Where the two cannot be compared by `sequence`, it stays deleted when the payload's `timestamp` is earlier than the tombstone's (R25). A deletion does not remove a stored copy that came from a payload with a higher `sequence`.
+   - Take the payload's [effective time](#effective-time): the earlier of its `timestamp` and the arrival time (R41). Log a `timestamp` that is more than 10 minutes ahead of your clock, and apply the payload all the same.
+   - Keep with every stored record, day, Screen Time day and window of buckets the `sequence` and the effective time of the payload it came from (R38).
+   - Keep every deletion as a tombstone: record type, `uuid`, `sequence`, and the effective time of the payload that deleted the record (R18, R25).
+   - Within one install `sequence` decides, and no time does. A record or a day replaces the stored one, and a bucket with `complete` the stored window, unless the stored one came from a payload with a higher `sequence`. A payload without `sequence` applies (R31).
+   - A payload of an earlier install is ordered by effective time instead of `sequence`: it does not replace or delete what came from a payload with a later effective time, or from a payload of the current install with the same one (R38).
+   - A record whose `uuid` has a tombstone with a higher `sequence` stays deleted, and one with a lower `sequence` is stored again, whatever the times say. Where the two cannot be compared by `sequence`, it stays deleted when the payload's effective time is earlier than the tombstone's (R25). A deletion does not remove a stored copy that came from a payload with a higher `sequence`.
    - A payload that was applied before, the same bytes with the same `sequence`, is skipped as a whole. A payload with a lower `sequence` than one already applied is not (R31).
    - When a newer copy of an `exercise` leaves out `kcal` or `meters`, or a Screen Time day comes again without `slots`, keep the stored ones (R34).
-   - Recognise a new install, and after it a payload of an earlier one, see [A new install](#a-new-install).
+   - Recognise a new install, and after it a payload of an earlier one, see [A new install](#a-new-install). Say so when two installs send to the address in turn (R43).
 6. Respond with `2xx` within a few seconds (R14).
 
 Sleep sessions, menstruation periods, `daily_totals` and buckets have rules of their own on top of this, below.
 
-## One sender per address
+<a id="one-sender-per-address"></a>
 
-The payload does not say which phone sent it. `sequence` counts per install of the app, and nothing in a health payload names that install. The only thing that says which phone a request is from is the address it arrives at. So a receiver that uses `sequence` MUST give each phone an address of its own (R32):
+## One install per address
 
-- a URL of its own, such as a path or a webhook id. The Home Assistant integration gives every phone its own webhook id. The receiver then knows the phone before it checks the signature.
-- or, on a URL that phones share, a secret of its own. The receiver then tries each secret to find the phone.
+The payload does not say which install sent it. `sequence` counts per [install](README.md#terms) of the sender, one installation on one phone, and nothing in a health payload names that install. The only thing that says which install a request is from is the address it arrives at. So a receiver that uses `sequence` MUST give each install an address of its own (R32):
 
-Keep everything on this page per address: the applied `sequence` numbers, the `sequence` and `timestamp` of what is stored, the days, the tombstones, the stored windows and the start of the current install. Compare `sequence` only between payloads that arrived at one address: the number 40 of one phone says nothing about the number 900 of another, and a receiver that mixes them skips one phone's payloads as old and takes the other's for a new install.
+- a URL of its own, such as a path or a webhook id. The Home Assistant integration gives every phone its own webhook id. The receiver then knows the install before it checks the signature.
+- or, on a URL that installs share, a secret of its own. The receiver then tries each secret to find the install.
 
-A receiver where phones share one address, the same URL and the same secret, cannot tell their counters apart. It MUST NOT use `sequence` (R32): it keys records on `uuid`, lets the last arrival win, and SHOULD say in its documentation that it does, so that a user with two phones knows. The protocol has no field that names the phone, and does not add one: the address does that.
+In most homes an install is a phone, and "each phone its own address" says the same. The rule is written per install because that is what the counter belongs to: two senders on one phone are two installs, and so is the same app in a second profile.
+
+Keep everything on this page per address: the applied `sequence` numbers, the `sequence` and effective time of what is stored, the days, the tombstones, the stored windows, the installs that were recognised and the start of the current one. Compare `sequence` only between payloads that arrived at one address: the number 40 of one install says nothing about the number 900 of another, and a receiver that mixes them skips one phone's payloads as old and takes the other's for a new install.
+
+A receiver that is meant to take several installs at one address, the same URL and the same secret, cannot tell their counters apart. It MUST NOT use `sequence` (R32): it keys records on `uuid`, lets the last arrival win, and SHOULD say in its documentation that it does, so that a user with two phones knows. The protocol has no field that names the install, and does not add one: the address does that.
 
 An address of its own does not separate people. Give every person their own secret: the signature does not cover the URL, so whoever holds a secret can sign for every address that accepts it (see [security.md](security.md#one-secret-per-person)).
 
-`source` separates the two kinds of payload one Android phone sends, `health_connect` and `screen_time`, which share one counter. An Android phone, an iPhone and [another sender](payload.md#the-source-field) send the same record types, so one receiver can take all of them, each as a sender of its own. Keep `source` with what you store (R36): it is the only thing in a payload that says what kind of sender built it.
+`source` separates the two kinds of payload one Android phone sends, `health_connect` and `screen_time`, which share one counter. An Android phone, an iPhone and [another sender](payload.md#the-source-field) send the same record types, so one receiver can take all of them, each at an address of its own. Keep `source` with what you store (R36): it is the only thing in a payload that says what kind of sender built it.
+
+### Two installs on one address
+
+An address takes one install at a time. One install can follow another there: the app is installed again, or a new phone takes the place of the old one, and [A new install](#a-new-install) says how a receiver notices. Two installs that both keep sending to one address are a wrong setup: a second phone that was paired with the first phone's code, or a restored backup that runs next to the original.
+
+What a receiver sees then is two counters woven together. Each payload of the install with the lower counter has a lower `sequence` and a later time than what was applied before it, so it looks like a new install, again and again. Each payload of the other has a higher `sequence`, so it looks like the same install going on. Every sync of one phone replaces the day totals of the other, and the steps of today jump between two figures for as long as both phones sync.
+
+No rule can merge the two. The payloads do not say which phone they are from, which is why each install has an address of its own. So:
+
+- **Say so (R43).** A receiver MUST NOT stay silent about it: it says in its log, or where it shows the address to the user, that two installs send to this address and that each needs its own. How it notices is its own choice. One sign needs nothing new, and the [reference receivers](../receivers/) use it: a new install is recognised at an address where another one was recognised less than 24 hours before. Another is a payload that was built after the start of the current install and carries a `sequence` above the highest that the install before it reached. People install an app again now and then, not several times a day, and a message to someone who did does no harm.
+- **Keep the later one (R43).** Of two versions that came from different installs, a receiver SHOULD keep the one with the later [effective time](#effective-time). That is what R38 and R19 give without anything added: the newest total stays, whichever phone built it, and a late payload of either phone does not put an older one back.
 
 ## Records and uuid
 
@@ -63,7 +79,7 @@ An address of its own does not separate people. Give every person their own secr
 - on Android, when the source app edits the record: the same `uuid` with new content
 - on iOS, when a sleep session or a menstruation period grew at its end: the same `uuid` with a later end
 
-So an arriving record replaces the stored record with that `uuid` (R7). It is an upsert, not an insert and not "ignore if present". When two copies arrive out of order, the one from the payload with the higher `sequence` is the newer one, within one install; across installs it is the one from the payload with the later `timestamp` (R38).
+So an arriving record replaces the stored record with that `uuid` (R7). It is an upsert, not an insert and not "ignore if present". When two copies arrive out of order, the one from the payload with the higher `sequence` is the newer one, within one install; across installs it is the one from the payload with the later [effective time](#effective-time) (R38).
 
 On iOS an edit never arrives under the same `uuid`: Apple Health deletes the old sample and saves a new one, so the old `uuid` comes in `deleted_records` and the new one as a record. A receiver that skips `deleted_records` keeps both.
 
@@ -95,51 +111,88 @@ Payloads normally arrive in order. They can arrive out of order when one waited 
 
 - **The same payload again has the same `sequence` and the same bytes.** Skip it. The number alone does not say that a payload is the same one: after [a new install](#a-new-install) the numbers start again. Records would survive a repeat, but a [bucket](#buckets) without `complete` that is combined twice counts its samples twice (R10).
 - **A lower `sequence` than one already applied is a late payload, not a stale one.** It holds records that no later payload repeats. Apply its records. A receiver MUST NOT drop it as a whole (R31).
-- **`sequence` settles conflicts (R17).** A record or a day replaces the stored one unless the stored one came from a payload with a higher `sequence`. This one rule covers records, `daily_totals`, `activity_rings` and Screen Time days. It holds within one install. Against [a payload of an earlier install](#a-payload-of-an-earlier-install) the `timestamp` decides (R38).
-- **A missing `sequence` means unknown, not 0 (R31).** Test pings and heartbeats have none, and neither do payloads of app versions before Android 1.18.0 (Screen Time: 1.21.0) and iOS 1.6.0. A payload without `sequence` applies: its records and days replace what is stored. The one thing it does not overrule is a tombstone with a later `timestamp` than its own, see [Tombstones](#tombstones).
+- **`sequence` settles conflicts (R17).** A record or a day replaces the stored one unless the stored one came from a payload with a higher `sequence`. This one rule covers records, `daily_totals`, `activity_rings` and Screen Time days. It holds within one install, and there it is the whole rule: the times of two payloads of one install are never compared, so a phone whose clock was set back keeps updating its own data. Against [a payload of an earlier install](#a-payload-of-an-earlier-install) the [effective time](#effective-time) decides (R38).
+- **A missing `sequence` means unknown, not 0 (R31).** Test pings and heartbeats have none, and neither do payloads of app versions before Android 1.18.0 (Screen Time: 1.21.0) and iOS 1.6.0. A payload without `sequence` applies: its records and days replace what is stored. The one thing it does not overrule is a tombstone with a later effective time than its own, see [Tombstones](#tombstones).
 - **A `sequence` is a whole number from 0 to 9007199254740991 (S4), and anything else is a missing one (R31).** `-1`, `1842.5`, `"1842"`, `true` and `9007199254740992` all read as no `sequence`, and the payload applies. The bound is 2^53 - 1: up to there a double holds every whole number exactly, so a parser that reads numbers as doubles, as JavaScript does, reads the same value as any other. A number counts by its value, so `1842.0` is 1842; a sender writes digits only.
 
 On Android, `health_connect` and `screen_time` payloads share one counter, so within one `source` the numbers go up but skip. Gaps are normal on both platforms.
 
+### Effective time
+
+`sequence` orders the payloads of one install. Where it cannot, across installs and for a payload or a tombstone without one, a time has to. The time in a payload is its `timestamp`: the phone's clock when the payload was built. A phone's clock can be wrong, and a receiver that orders by `timestamp` as written believes one payload from the year 2099 over everything it gets afterwards.
+
+So a receiver orders by the payload's **effective time** (R41): the earlier of its `timestamp` and the receiver's own clock when the request arrived, the arrival time.
+
+```
+effective time = the earlier of ( timestamp, arrival time )
+```
+
+- **A payload built in the past keeps its `timestamp`.** A late payload from the outbox, a backfill and a captured request that is sent again are as old as they say.
+- **A payload that says it was built in the future was not.** It counts as built when it arrived.
+- **Keep the effective time, not the `timestamp` as written,** with every record, day, window of buckets and tombstone, and as the start of an install. Wherever this page says that something "came from a payload with a later effective time", this is the time it means.
+- **Of two requests, the later one arrived later.** At one address, a receiver whose clock gives the same reading twice, or a slightly earlier one, takes the previous arrival time plus the smallest step it counts in. A clock that counts in milliseconds does that for two requests in a row. Otherwise two payloads from a phone whose clock is ahead would get one effective time, and the second would not be later than the install the first one started.
+- **A receiver's own clock that was set back is believed.** When the reading is earlier than the previous arrival time by more than such a step, a second or more in the [reference receivers](../receivers/), the clock was corrected. The receiver takes the new reading, and no arrival time it kept counts as later than now: not the one of the payload with the highest `sequence`, and not the start of the install. Holding on to the old times would be the same trap from the other side: a receiver whose clock stood a year ahead for one request would recognise no new install until that year came.
+- **A `timestamp` in the future is no reason to refuse a payload.** The data is real and only the clock is wrong, and a `400` would make the phone drop the payload after a week. Apply it. When the `timestamp` is more than 10 minutes later than the arrival time, a receiver SHOULD log it (R41), with the two times and without the body: the phone's clock is wrong, or the receiver's is.
+- **A payload without a readable `timestamp` has no effective time.** One that is missing, or does not match the [grammar](payload.md#times) (R40), decides nothing by time, see [A payload of an earlier install](#a-payload-of-an-earlier-install).
+
+One fact follows, and every way back from a wrong clock rests on it: **nothing a receiver holds has an effective time later than its own clock.** So whatever arrived, a payload that a phone with a right clock builds afterwards is the later one. It rests on the receiver's clock, which is why that clock is believed when it is corrected. One thing stays behind after such a correction: what was stored while the receiver's clock was ahead keeps the effective time it got. Within the install that does not matter, because `sequence` decides there. A payload of an earlier install does not replace it until the clock has passed that time.
+
+Three cases that version 1.3 could not get out of, and how they end now. The [vectors](../vectors/) hold each of them, under the name in brackets.
+
+- **A late payload from the future** (`timestamp-in-2099`). Payload 7 of an install is applied, with 100 steps for today. Payload 6, built while the phone's clock stood in 2099, arrives late with 50 steps. It has a lower `sequence`, and its effective time is its arrival time, so the receiver takes it for [a new install](#a-new-install) that starts at that moment. It cannot tell it from one. Today is 50 steps. Payloads 8 and 9, built afterwards with 300 and 400 steps, come after that start and have the higher `sequence`: today is 400. Under 1.3 the install started in 2099, every payload until then counted as one of an earlier install, and today stayed 50.
+- **An install that starts with a wrong clock** (`reinstall-with-the-clock-in-2099`). The app is installed again while the phone's clock stands in 2099. Its first payload reads the day again, a meal with it. The clock is corrected, and the second payload deletes that meal. The install started when the first payload arrived, not in 2099, so the second payload belongs to it, its `sequence` is the higher one, and the meal is deleted. Under 1.3 the second payload counted as one of an earlier install, and its deletion was ignored.
+- **A clock set back, then a late payload** (`clock-set-back-then-a-late-payload`). Payload 11 is built at 12:00 with 50 steps and waits in the outbox. The phone's clock is set back an hour. Payload 12 says 11:05 and 200 steps, and arrives when the receiver's clock says 12:05: today is 200. Then payload 11 arrives. It has a lower `sequence` and a later `timestamp` than payload 12, which is how a new install looks. But it says 12:00, and payload 12 arrived at 12:05: it was built before payload 12 arrived, so it is a late payload of the same install. Its day does not apply. Payload 13 says 11:20 and 300 steps, and applies: today is 300. Under 1.3 the two timestamps were compared, payload 11 was taken for a new install, and today went to 50 and stayed there until the phone's clock had passed 12:00 again.
+
+What a receiver cannot repair by itself is a clock that is behind, because such a payload looks exactly like an old one. A new install whose clock is behind is not recognised until its clock is right. An install whose clock is set back to before its own start is read as the install before it, and ordered by time, until its clock has passed that start. And a phone whose clock is ahead of the receiver's can still have a late payload taken for a new install, when it was built less than that difference before the highest one arrived; the next payload it builds ends that. In all three nothing is refused, new records are stored, and what lost a conflict wins it once the clock is right.
+
 ### Tombstones
 
-A record from a payload with a lower `sequence` than the payload that named it in `deleted_records` stays deleted. For that, a receiver SHOULD keep each deletion as a tombstone (R18): the record type, the `uuid`, and the `sequence` and the `timestamp` of the payload that deleted it (R25). A tombstone for an Android per-sample record also matches every `<record id>#<ms>` sample of it that arrives late, and a tombstone for an iOS sleep stage keeps that stage out of a session that arrives late with it.
+A record from a payload with a lower `sequence` than the payload that named it in `deleted_records` stays deleted. For that, a receiver SHOULD keep each deletion as a tombstone (R18): the record type, the `uuid`, and the `sequence` and the [effective time](#effective-time) of the payload that deleted it (R25). A tombstone for an Android per-sample record also matches every `<record id>#<ms>` sample of it that arrives late, and a tombstone for an iOS sleep stage keeps that stage out of a session that arrives late with it.
 
 A deletion that arrives late does not undo a newer copy: when the stored record came from a payload with a higher `sequence` than the deletion, keep the record.
 
 **How long.** A receiver MUST keep a tombstone at least as long as it keeps records of that type (R25). Android keeps a failed payload until it is delivered, so a late payload can arrive after any length of time, and a captured request can be sent again at any time on either platform ([security.md](security.md#replay)).
 
-**When `sequence` cannot decide, `timestamp` does (R25).** `sequence` orders the payloads of one install. After [a new install](#a-new-install) the receiver forgets the stored numbers, and a tombstone can no longer be compared by `sequence` with what arrives. Without another rule, a payload of the old install that is sent again, from a captured request, would bring a deleted record back. So:
+**When `sequence` cannot decide, the effective time does (R25).** `sequence` orders the payloads of one install. After [a new install](#a-new-install) the receiver forgets the stored numbers, and a tombstone can no longer be compared by `sequence` with what arrives. Without another rule, a payload of the old install that is sent again, from a captured request, would bring a deleted record back. So:
 
-- When the tombstone and the arriving payload both have a `sequence` of the same install, `sequence` decides, as above.
-- In every other case, because the tombstone's `sequence` was forgotten at a new install, because the payload comes from an earlier install (R38), or because the tombstone or the payload never had one, a record with that `uuid` stays deleted when it arrives in a payload whose `timestamp` is earlier than the `timestamp` kept with the tombstone. A payload with the same or a later `timestamp` stores it again. The same `timestamp` counts as not earlier, so that a record in the payload that carried the deletion is stored, as [Deletions](#deletions) asks.
+- When the tombstone and the arriving payload both have a `sequence` of the current install, `sequence` decides, as above, and nothing else does. A record in a payload with a higher `sequence` than the tombstone's is stored again, whatever the two times say: a phone whose clock was set back between a deletion and the new copy still gets its record back.
+- In every other case, because the tombstone's `sequence` was forgotten at a new install, because the payload comes from an earlier install (R38), or because the tombstone or the payload never had one, a record with that `uuid` stays deleted when it arrives in a payload whose effective time is earlier than the one kept with the tombstone. A payload with the same or a later effective time stores it again. The same effective time counts as not earlier, so that a record in the payload that carried the deletion is stored, as [Deletions](#deletions) asks. The one exception is a tombstone of the current install against a payload of an earlier one: there the same effective time keeps the record deleted, as for everything else [across installs](#a-payload-of-an-earlier-install).
 
 A new install builds its payloads after everything the old install built, so its records pass, also one that is written again under a deleted `uuid`. A payload from before the deletion does not, however it arrives. Compare the instants, not the strings, and read them by the one [grammar](payload.md#times) (R40): Android writes a fraction of a second and iOS does not.
 
-A receiver MAY apply the `timestamp` test next to `sequence` in the first case as well, and keep a record deleted when either says the payload is older, as the [reference receivers](../receivers/) do. Within one install the two orders agree, unless the phone's clock was set back between two payloads.
+Version 1.3 let a receiver apply the time test next to `sequence` in the first case as well, and keep a record deleted when either said the payload was older. That is gone. Within one install the two orders differ only when the phone's clock was set back, and then `sequence` is right and the clock is not.
 
 ```json
 { "timestamp": "2026-12-01T09:00:00Z", "source": "health_connect", "app_version": "1.36.0", "sequence": 80,
   "deleted_records": [ { "type": "nutrition", "uuid": "abde87cd-1097-47ca-a262-0fdfe0a0b795" } ] }
 ```
 
-leaves the tombstone `nutrition`, `abde87cd-1097-47ca-a262-0fdfe0a0b795`, sequence `80`, timestamp `2026-12-01T09:00:00Z`. The app is installed again and its first payload has `"sequence": 1` and `"timestamp": "2026-12-03T08:00:00Z"`: the receiver forgets the `80`. A copy of the old payload with `"sequence": 50` and `"timestamp": "2026-11-30T20:00:00Z"`, which carried that meal, then arrives again. Its `timestamp` is earlier than the tombstone's, so the meal stays deleted.
+leaves the tombstone `nutrition`, `abde87cd-1097-47ca-a262-0fdfe0a0b795`, sequence `80`, timestamp `2026-12-01T09:00:00Z`. The app is installed again and its first payload has `"sequence": 1` and `"timestamp": "2026-12-03T08:00:00Z"`: the receiver forgets the `80`. A copy of the old payload with `"sequence": 50` and `"timestamp": "2026-11-30T20:00:00Z"`, which carried that meal, then arrives again. Its effective time is its `timestamp`, which is earlier than the tombstone's, so the meal stays deleted.
 
 ### A new install
 
 The counter belongs to an install. After the app's data is cleared, after a reinstall, or when another phone takes over the address, the numbers start again from a low value. A restored Android backup can also bring back an older counter. Every payload of the new install would then lose every conflict against the old one: today's `daily_totals` would freeze, edits would be ignored, and old tombstones would block records for good. So `sequence` only orders payloads within one install.
 
-A receiver SHOULD recognise a new install (R19): a payload whose `sequence` is lower than the highest one applied, and whose `timestamp` is later than the `timestamp` of that payload, comes from a new install. A late payload of the same install keeps the `timestamp` it was built with, which is earlier, so it never matches. On a new install, forget the stored `sequence` numbers of this address, the applied ones included (or compare on the pair of an install count and `sequence`), remember the payload's `timestamp` as the start of the current install, and apply the payload. Keep the tombstones themselves, and keep the `timestamp` of every stored record, day and tombstone: from then on it is what orders them against the old install (R25, R38).
+A receiver SHOULD recognise a new install (R19): a payload whose `sequence` is lower than the highest one applied from the current install, and whose [effective time](#effective-time) is later than the arrival time of the payload with that highest `sequence`, comes from a new install.
+
+- **A late payload does not match.** Within one install a payload with a lower `sequence` was built first. So a late payload was built before the one with the highest `sequence` arrived, and its `timestamp` says so.
+- **The receiver's clock, not two timestamps.** The time to pass is when the highest payload arrived, on the receiver's own clock, and not the `timestamp` that payload carried. Version 1.3 compared the two timestamps, and a phone whose clock was set back between two payloads then made its own late payload look like a new install: the third case under [Effective time](#effective-time). The arrival time does not depend on the phone's clock.
+- **What counts.** Only payloads that carried a `sequence` and belong to the current install count toward the highest `sequence`. Keep the arrival time of the one that has it. A payload without a `sequence`, or without a readable `timestamp`, is never a new install.
+
+On a new install, forget the stored `sequence` numbers of this address, the applied ones included (or compare on the pair of an install count and `sequence`), remember the payload's effective time as the start of the current install, mark what is stored as coming from an earlier install, and apply the payload. Keep the tombstones themselves, and keep the effective time of every stored record, day, window and tombstone: from then on it is what orders them against the old install (R25, R38).
 
 ### A payload of an earlier install
 
-A new install does not stop the payloads of the old one. The old phone still delivers what was in its outbox after another phone took over the address, a proxy retries, and a captured request can be sent again at any time ([security.md](security.md#replay)). Such a payload often has a higher `sequence` than anything the new install has sent. By `sequence` it would win every conflict: an old total of a day would replace the newer one, and an old copy of a record would undo an edit. So a receiver that lets `sequence` settle conflicts tells such a payload apart and orders it by `timestamp` (R38):
+A new install does not stop the payloads of the old one. The old phone still delivers what was in its outbox after another phone took over the address, a proxy retries, and a captured request can be sent again at any time ([security.md](security.md#replay)). Such a payload often has a higher `sequence` than anything the new install has sent. By `sequence` it would win every conflict: an old total of a day would replace the newer one, and an old copy of a record would undo an edit. So a receiver that lets `sequence` settle conflicts tells such a payload apart and orders it by [effective time](#effective-time) (R38):
 
-- **Which payload.** A payload that carries a `sequence`, and whose `timestamp` is earlier than the start of the current install, comes from an earlier install. The start is the `timestamp` of the payload the install was recognised by. Before a receiver has recognised a new install there is no such payload.
-- **Its `sequence` compares with nothing.** It does not count toward the highest `sequence` applied, so it never makes the next payload of the current install look like one more new install. What is stored from it is stored with its `timestamp` and without a `sequence`.
-- **`timestamp` decides.** A record or a day in it does not replace a stored one that came from a payload with a later `timestamp`. A deletion in it does not remove a stored record that came from a payload with a later `timestamp`; its tombstone is kept with the `timestamp` of the deleting payload, and R25 compares that from then on. What came from a payload with the same or an earlier `timestamp` is replaced, so a record the receiver did not hold yet is stored, and the same payload twice changes nothing.
-- **The same reading everywhere.** Every rule on this page that says "unless the stored one came from a payload with a higher `sequence`" reads "with a later `timestamp`" for such a payload: records (R17), days and the fields of `daily_totals` (R20), `activity_rings`, Screen Time days, and the iOS nights and periods that overlap (R21).
-- **A missing time decides nothing.** A payload whose `timestamp` is missing, or does not match the [grammar](payload.md#times) (R40), is never taken for a new install or for a payload of an earlier one. A stored record or day without a readable `timestamp` is replaced by what arrives.
+- **Which payload.** A payload that carries a `sequence`, and whose effective time is not later than the start of the current install, comes from an earlier install. The start is the effective time of the payload the install was recognised by, and that payload itself is the one exception. Before a receiver has recognised a new install there is no such payload.
+- **The same time as the start counts as earlier.** iOS writes whole seconds, so the last payload of an old install and the first of a new one can carry the same `timestamp`. Read as part of the new install, the old payload would win by its `sequence`. A second payload that the new install builds within the same second as its first is read this way too. That costs next to nothing: its records are stored, and it loses only where the first payload carried the same record or day.
+- **Its `sequence` compares with nothing.** It does not count toward the highest `sequence` applied, so it never makes the next payload of the current install look like one more new install. What is stored from it is stored with its effective time and without a `sequence`.
+- **The effective time decides.** A record or a day in it does not replace a stored one that came from a payload with a later effective time, and a bucket in it neither replaces nor is added to such a window. A deletion in it does not remove a stored record that came from a payload with a later effective time; its tombstone is kept with the effective time of the deleting payload, and R25 compares that from then on. What came from a payload with an earlier effective time is replaced, so a record the receiver did not hold yet is stored.
+- **At the same effective time, the later install wins.** A receiver knows of what it stores whether it came from the current install or from an earlier one: by the `sequence` it keeps with it, which is forgotten at a new install, or by a count of installs. What came from the current install is not replaced or deleted by a payload of an earlier install with the same effective time. In practice this is about one payload: the one the current install was recognised by is the only payload of it that can share an effective time with a payload of an earlier one. What came from an earlier install, or from a payload without a `sequence`, is replaced at the same effective time, so the same payload twice changes nothing.
+- **Nothing of the current install is touched.** Everything that came from the current install has an effective time at or after its start, so by the two rules above a payload of an earlier install never replaces or deletes any of it.
+- **The same reading everywhere.** Every rule on this page that says "unless the stored one came from a payload with a higher `sequence`" reads "with a later effective time" for such a payload: records (R17), days and the fields of `daily_totals` (R20), `activity_rings`, Screen Time days, windows of [buckets](#buckets) (R33), and the iOS nights and periods that overlap (R21).
+- **A missing time decides nothing.** A payload whose `timestamp` is missing, or does not match the [grammar](payload.md#times) (R40), has no effective time. It is never taken for a new install or for a payload of an earlier one. A stored record or day without an effective time is replaced by what arrives.
 
 Within one install `sequence` decides as before, also when the phone's clock was set back between two payloads, as long as it stays after the start of the install.
 
@@ -165,7 +218,11 @@ A lower `sequence` and a later `timestamp`: a new install, which starts at 18:00
   "steps": [ { "count": 200, "start_time": "2026-12-01T09:00:00Z", "end_time": "2026-12-01T10:00:00Z", "uuid": "3c1f0a52-7d4e-4b8a-9e21-5a6b7c8d9e0f" } ] }
 ```
 
-It carries a `sequence` and was built at 10:00, before the start of the current install, so it comes from the earlier one, and its 50 is not compared with the 1. The stored day came from a payload built at 18:00, which is later: the day stays at 5000 steps. The steps record is new to the receiver and is stored, with the `timestamp` of 10:00 and without a `sequence`. A copy of that record in a later payload of the new install replaces it.
+It carries a `sequence` and was built at 10:00, before the start of the current install, so it comes from the earlier one, and its 50 is not compared with the 1. The stored day came from a payload built at 18:00, which is later: the day stays at 5000 steps. The steps record is new to the receiver and is stored, with the effective time of 10:00 and without a `sequence`. A copy of that record in a later payload of the new install replaces it.
+
+Had the late payload said `"timestamp": "2026-12-01T18:00:00Z"`, the very second the new install started, the outcome is the same. Not later than the start: a payload of the earlier install. The same effective time as the stored day, which came from the current install: the day stays at 5000 steps.
+
+All three payloads arrive after the time they say, so the effective time of each is its `timestamp`.
 
 ## The outbox
 
@@ -231,7 +288,7 @@ For each entry, drop the stored record with that `uuid` from the record type nam
 
 - **Per-sample types on Android.** A deletion in `heart_rate`, `speed`, `power`, `cycling_pedaling_cadence`, `steps_cadence` or `skin_temperature` names the Health Connect record, while its samples arrived as `<record id>#<epoch milliseconds>`. Drop every stored sample whose `uuid` starts with that id followed by `#`. Such a record is always sent with all of its samples, so when samples of a record id arrive, a receiver can also replace every stored sample of that id with the ones in the payload; that removes samples the source took out when it rewrote the record.
 - **An unknown `uuid` is not an error.** The record may never have reached this receiver. Ignore it.
-- **A deleted `uuid` can come back.** Some sources revise a record by deleting it and writing it again under the same id. When a record arrives in a payload with a higher `sequence` than the one that deleted it, store it again. Where `sequence` cannot be compared, `timestamp` takes its place: the payload must not be older than the deletion (R25, [Tombstones](#tombstones)).
+- **A deleted `uuid` can come back.** Some sources revise a record by deleting it and writing it again under the same id. When a record arrives in a payload with a higher `sequence` than the one that deleted it, store it again. Where `sequence` cannot be compared, the [effective time](#effective-time) takes its place: the payload must not be older than the deletion (R25, [Tombstones](#tombstones)).
 - **Deletions first.** Within one payload, apply `deleted_records` before the records. Android 1.18.0 to 1.21.0 could name a `uuid` as deleted and send it as a record in the same payload; the current apps never do.
 - **A deletion can arrive twice.** Dropping a record that is already gone changes nothing.
 - **iOS** has its own cases: a sleep deletion names a stage ([Sleep](#sleep)), and an active energy sample is named under both `active_calories` and `total_calories`. See [platforms.md](platforms.md#deletions-on-ios).
@@ -241,7 +298,7 @@ Deletions come with the first payload of a sync. When a deletion is the only new
 Two limits:
 
 - The sender tracks deletions from the first sync of a type on. Deletions from before that were never visible to it.
-- Some payloads cannot vouch for a type. Those types are named in `deletions_unavailable`: the platform forgot its change feed for the type, did not answer in time, or had more changes than one sync reads. Deletions of those types may be missing. On Android a backfill window that ends with `"window_complete": true` holds everything the phone has in it, see [Backfill](#backfill). iOS never vouches for a window. Only the user can start a backfill, so a receiver that cannot tolerate missing deletions SHOULD tell the user which types are affected and suggest a backfill of the range.
+- Some payloads cannot vouch for a type. Those types are named in `deletions_unavailable`: the platform forgot its change feed for the type, did not answer in time, or had more changes than one sync reads. Deletions of those types may be missing. On Android a backfill window that ends with `"window_complete": true` holds everything the phone has in it, see [Backfill](#backfill). iOS never vouches for a window. Only the user can start a backfill, so a receiver that cannot tolerate missing deletions does well to tell the user which types are affected and to suggest a backfill of the range.
 
 A deletion in a bucketed series still names the record's `uuid`. A receiver that only holds the buckets does not have that `uuid` and ignores it. A stored bucket therefore keeps counting a deleted record until its window is sent again with `complete`. Take day totals from `daily_totals`, which do reflect deletions.
 
@@ -259,6 +316,13 @@ A window is normally sent once, after it has closed. It can still come again: a 
   ```
 
   Measured series (`avg`, `min`, `max`) always arrive this way. An accumulated series arrives this way when the sender could not read the whole window.
+
+**Which window is the newer one.** A window is ordered like a record and a day. A receiver that lets `sequence` settle conflicts keeps with each stored window the `sequence` and the [effective time](#effective-time) of the newest payload that went into it (R38).
+
+- **Within one install,** a bucket with `"complete": true` does not replace a window that came from a payload with a higher `sequence` (R17): the stored total is the newer one. A bucket without `complete` is combined whatever its `sequence`, late or not: it holds what changed, not a total.
+- **From [a payload of an earlier install](#a-payload-of-an-earlier-install),** a bucket changes nothing in a window that came from a payload with a later effective time, or from the current install with the same one (R38): with `complete` it does not replace the window, and without `complete` it is not added to it. The new install read the same window again from the phone, so what the old payload counted is in it already. Without this rule, a late payload of an old install puts an hour of 20 steps back over the 500 that a newer payload counted. A window the receiver does not hold yet, or one that came from an older payload, is stored or changed as usual.
+
+One case still counts twice, within one install: a late bucket without `complete` whose records a newer `complete` bucket had already counted. The window is right again when it next comes with `complete`. A receiver MAY prevent it (the MAY under [Conformance](README.md#conformance)): it keeps with a window the payload of the last `complete` bucket that replaced it, and skips a bucket without `complete` from an older payload.
 
 Combining the same bucket twice counts it twice, so a receiver that stores buckets does not apply the same payload twice (R10). Remember a hash of each body whose buckets went in. The `sequence` alone is not enough across installs: after a new install the numbers start again, and a payload of the earlier install can arrive once more.
 

@@ -26,6 +26,8 @@ The same holds for what an app sends. Where an app at a listed version sends som
 
 A sender by someone else follows the same order: the field is released here, then the sender sends it.
 
+Between two releases `main` is the draft of the next version. What is merged there binds nobody until a release carries it, and the released text is the one at the latest tag. [spec/README.md](spec/README.md) says so at its top and lists what the draft adds.
+
 1. **Here first.** A pull request here: the prose in `spec/`, the schema, a vector when a receiver has to do something new, and a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Then a release, as [RELEASING.md](RELEASING.md) describes. What counts as a patch, a minor or a major version is in [spec/README.md](spec/README.md#versioning).
 2. **Then the apps.** The app's pull request copies `schema/payload.schema.json` of that release into its `docs/webhook-schema.json`, unchanged, and sends the new field. Its CI fails until both are there. The table in [spec/README.md](spec/README.md#specification-and-app-versions) gets the first app version that sends it in the next release here.
 

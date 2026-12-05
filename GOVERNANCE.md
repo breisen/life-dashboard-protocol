@@ -42,6 +42,16 @@ Ask in an issue, or the editor asks you. The editors decide in that issue. A co-
 
 Changes to this page are made the same way as changes to the specification: a pull request, in public.
 
+## If the editor stops
+
+The protocol has one editor today, so this page says what happens when that editor is gone. The editor has stopped when the editor says so in this repository, or when an issue that asks whether the protocol is still maintained has had no answer from an editor for 6 months.
+
+1. **Nothing that is released changes.** A tag never moves, and every released version stays where it is. A receiver or a sender built for 1.x keeps working: it needs nothing from this repository to run.
+2. **The licence already allows a fork.** The text is under CC BY 4.0 and the schema, the vectors and the code are under MIT. Anyone may continue from any version, without asking, and nobody can take that back.
+3. **Co-editors take over.** When there are co-editors, they are the editors from that moment on: they merge, release and name further co-editors under the rules of this page, here when they can write to this repository and in a fork when they cannot. An editor who comes back is one of them.
+4. **The name goes with a fork that keeps the promises.** When there is no co-editor, a fork may call itself the Life Dashboard Protocol and count on from the last version here. It may do so for as long as it keeps [what 1.x promises](#what-1x-promises), keeps the rule numbers and the licences, and says in its README which repository it continues and from which version. A fork that breaks one of those takes another name, so that "speaks the Life Dashboard Protocol 1.x" keeps meaning one thing.
+5. **This repository is archived with a pointer.** An editor who stops by choice archives the repository and writes at the top of its README where the protocol continues, or that it does not. When the editor is gone without a word, a co-editor who can write here does the same. When nobody can, whoever continues opens an issue here that says where, so that someone who arrives at this repository finds the way.
+
 ## What 1.x promises
 
 - **No breaking change within 1.x.** A receiver written for any 1.x version keeps working with every later 1.x version: it reads every later 1.x payload as before. A minor version adds optional fields, record types and values, see [Versioning](spec/README.md#versioning).
@@ -56,7 +66,7 @@ The name is Life Dashboard Protocol, and it stays, also when other senders speak
 
 An implementation may say that it **speaks the Life Dashboard Protocol 1.x** when it conforms. What conforming is, and how it is shown, is defined in one place: [Receivers, forwarders and senders](spec/README.md#receivers-forwarders-and-senders) in the specification. This page does not define it again. What follows from that definition for the name:
 
-- **A receiver** may say it when every `must` case of the [vectors](vectors/README.md) passes on status and on what it stores: `vectors/check_receiver.py` with a `--state-command`. A run on status only does not give the right to say it.
+- **A receiver** may say it when every `must` case of the [vectors](vectors/README.md) passes on status and on what it stores: `vectors/check_receiver.py` with a `--state-command`. A run on status only does not give the right to say it. The `must` cases include the bodies no sender writes: every rule about reading a body is a MUST (R29, R30, R39 and R42), so a receiver that stores anything from a body with `NaN`, a number beyond a double, half a surrogate pair or a name that stands twice in one object does not pass, and does not carry the badge.
 - **A sender** may say it when it meets the sender MUSTs, with `vectors/check_sender.py` and the [schema](schema/payload.schema.json) as the check.
 - **A forwarder**, which checks the signature and hands the payload on without storing it, is not a receiver. It says that it is a forwarder for the Life Dashboard Protocol, and the badge below is not for a forwarder by itself.
 

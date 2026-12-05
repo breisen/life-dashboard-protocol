@@ -89,6 +89,30 @@ Then respond with a `2xx`, such as `200` or `204`, or `401` when it does not mat
 
 That is the core of a receiver. The rest of the specification is the detail, and some of it matters for correct data: late payloads, sleep sessions and daily totals have rules in [Behaviour](spec/behaviour.md), and the test vectors check them.
 
+### Send it yourself with curl
+
+To try a receiver without a phone, sign that body with `openssl` and post it with `curl`. The signature it prints is the `X-Signature` of the request above:
+
+```sh
+SECRET='4f6b1c9e2a7d8053b1e6c4a97f20d3e8'
+BODY='{"timestamp":"2026-12-01T07:15:02Z","timezone":"Europe/Amsterdam","app_version":"1.36.0","source":"health_connect","sequence":1842,"steps":[{"count":412,"start_time":"2026-12-01T06:00:00Z","end_time":"2026-12-01T07:00:00Z","uuid":"eb52b2c4-e3f7-49f3-8f92-34ca86640305","source":"com.fitbit.FitbitMobile"}]}'
+
+SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')
+echo "$SIGNATURE"    # 17d8ea4e5c6aed009898a5691aec226f02de9f4ab10ba156e7b8ecc6a84c4507
+
+curl -i http://127.0.0.1:8765/ \
+  -H 'Content-Type: application/json' \
+  -H "X-Signature: sha256=$SIGNATURE" \
+  --data-binary "$BODY"
+```
+
+- `printf '%s'` and not `echo`: the signature covers the exact bytes of the body, and `echo` adds a line break to them.
+- `--data-binary` and not `-d`: `-d` takes line breaks out of a body, and then the bytes that arrive are not the bytes that were signed.
+- `-hmac` takes the secret as text, as the protocol does. A secret that looks like hex is not decoded.
+- A receiver answers `200` or `204`. Change one character of the body or of the secret, and it answers `401`.
+
+Something to post to: `LIFE_DASHBOARD_SECRET=4f6b1c9e2a7d8053b1e6c4a97f20d3e8 python3 receivers/python/receiver.py --host 127.0.0.1` starts the Python [reference receiver](receivers/) on port 8765. [examples/curl](examples/curl/) holds these steps as a script, and CI runs it against that receiver. The body is the Android app's, with its `source`; a sender of your own names itself in `source`, see [Who it is for](#who-it-is-for).
+
 
 ## Documents
 
@@ -108,7 +132,7 @@ To write a receiver, follow the reading order in [Start here](spec/README.md#sta
 | [JSON Schema](schema/payload.schema.json) | A schema for every request body |
 | [Test vectors](vectors/) | Bodies, secrets and signatures to run your receiver against |
 | [Check your receiver in CI](vectors/README.md#check-your-receiver-in-ci) | A script that posts the vectors to your running receiver, with an example workflow |
-| [Examples](examples/) | A Node-RED flow, an n8n workflow and the reference receiver as a container image |
+| [Examples](examples/) | A signed request with `curl`, a Node-RED flow, an n8n workflow and the reference receiver as a container image |
 | [Governance](GOVERNANCE.md) | Who decides, how to propose a field, and what 1.x promises |
 
 ## Implementations
@@ -168,7 +192,7 @@ This protocol is new: 1.0.0 is from 4 December 2026, and [ADOPTERS.md](ADOPTERS.
 
 ## Versioning
 
-The specification follows semantic versioning: a minor version adds optional fields, record types and values, and anything that could break a receiver is a major version. A minor version adds or sharpens a requirement only where the known implementations already meet it, where it comes with something new and optional, or as a security fix that the changelog names. Version 1.0 describes Android app 1.36.0 and iOS app 1.15.0 and later. See [spec/README.md](spec/README.md#versioning) and the [changelog](CHANGELOG.md).
+The specification follows semantic versioning: a patch version changes no rule, a minor version adds optional fields, record types and values, and anything that could break a receiver is a major version. `main` holds the released version plus the draft of the next one; build against the [latest release](https://github.com/owen282000/life-dashboard-protocol/releases/latest). A minor version adds or sharpens a requirement only where the known implementations already meet it, where it comes with something new and optional, or as a security fix that the changelog names. Version 1.0 describes Android app 1.36.0 and iOS app 1.15.0 and later. See [spec/README.md](spec/README.md#versioning) and the [changelog](CHANGELOG.md).
 
 What 1.x promises is in [GOVERNANCE.md](GOVERNANCE.md#what-1x-promises): no breaking change within 1.x, a 2.0 announced at least 6 months ahead, and security fixes for the latest 1.x.
 
@@ -181,7 +205,7 @@ What 1.x promises is in [GOVERNANCE.md](GOVERNANCE.md#what-1x-promises): no brea
 
 ## Part of Life Dashboard
 
-Life Dashboard is two apps, three places for the data to go and a set of cards for a Home Assistant dashboard. This protocol is what runs between the app and the place the data goes. Both apps speak it, so an Android phone and an iPhone can share one receiver.
+Life Dashboard is two apps, three places for the data to go and a set of cards for a Home Assistant dashboard. This protocol is what runs between the app and the place the data goes: a signed HTTP request, to each of the three. Both apps speak it, so an Android phone and an iPhone can share one receiver. The apps can also publish to an MQTT broker, which the card for your own server names; MQTT is not part of this protocol.
 
 <p align="center">
   <b>Start here: the app on your phone</b><br>
@@ -206,7 +230,7 @@ Life Dashboard is two apps, three places for the data to go and a set of cards f
   <b>Where the data goes</b><br>
   <a href="https://github.com/owen282000/life-dashboard-stack"><picture><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/stack-light.png"><img src="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/stack-dark.png" alt="Grafana stack: Postgres and Grafana dashboards, with Docker Compose or Helm" width="168"></picture></a>
   <a href="https://github.com/owen282000/life-dashboard-ha"><picture><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/ha-light.png"><img src="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/ha-dark.png" alt="Home Assistant: the integration, with sensors and all your history, in the Marketplace (HACS)" width="168"></picture></a>
-  <a href="https://owen282000.com/life-dashboard/health-connect-webhook/"><picture><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/own-server-light.png"><img src="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/own-server-dark.png" alt="Your own server: MQTT or any webhook, such as n8n or Node-RED, guide on owen282000.com" width="168"></picture></a>
+  <a href="https://owen282000.com/life-dashboard/health-connect-webhook/"><picture><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/own-server-light.png"><img src="https://raw.githubusercontent.com/owen282000/life-dashboard-ha/main/docs/family/own-server-dark.png" alt="Your own server: any webhook over HTTP, such as n8n or Node-RED, which is this protocol, or MQTT, which is not; guide on owen282000.com" width="168"></picture></a>
 </p>
 
 <p align="center">

@@ -4,6 +4,7 @@ What the protocol protects, what it does not, and what that means for a receiver
 
 ## Contents
 
+- [What on this page is a requirement](#what-on-this-page-is-a-requirement)
 - [Health data](#health-data)
 - [What each address gets](#what-each-address-gets)
 - [What the signature gives](#what-the-signature-gives)
@@ -16,6 +17,15 @@ What the protocol protects, what it does not, and what that means for a receiver
 - [Slow and many connections](#slow-and-many-connections)
 - [Receive](#receive)
 - [Reporting a problem](#reporting-a-problem)
+
+## What on this page is a requirement
+
+This page adds no requirement of its own.
+
+- **Normative:** a sentence with MUST, SHOULD or MAY in capitals and a rule number behind it, such as (R27) or (S13). It repeats that rule of the [Conformance](README.md#conformance) list. Where the wording here and there differ, the list decides, and the difference is an error to report.
+- **Informative:** everything else. The reasons, what an attacker gets, what the Life Dashboard apps and receivers do today, and advice such as "do not log bodies". Advice is written without capitals, and a receiver that does not follow it still conforms.
+
+A requirement of an optional part is in the page of that part, [pairing.md](pairing.md) or [answers.md](answers.md), and this page points there.
 
 ## Health data
 
@@ -41,6 +51,7 @@ It does not give:
 - **Freshness.** There is no timestamp or nonce in the signature, see [Replay](#replay).
 - **Binding to the URL.** The signature covers the body, not the address, see [One secret per person](#one-secret-per-person).
 - **Which phone sent it.** Every phone with the same secret signs alike.
+- **One meaning.** The signature covers bytes, and two parsers can read the same bytes as two payloads: one keeps the first value of a name that stands twice and another the last, one reads `1e400` as infinity and another fails. A forwarder that checks a body and a store that parses it again would then disagree about what was signed. The [parsing contract](transport.md#parsing-the-body) closes that from the receiver's side: every receiver reads a body the same way, or stores nothing from it and refuses it (R29, R39, R42).
 
 ## TLS and plain HTTP
 
@@ -50,7 +61,7 @@ Over plain HTTP anyone on the path reads the body, the custom headers the user a
 
 - **The health data** of every payload that passes.
 - **Requests to send again.** The signature still detects a changed body, but a captured request verifies again later ([Replay](#replay)).
-- **The means to guess the secret.** A body and its `X-Signature` are all it takes to test guesses offline, without touching the receiver ([Secrets](#secrets)). A generated secret of 32 random bytes holds. A typed one that is short or memorable does not, and whoever finds it signs data as that person from then on. So over plain HTTP a typed secret SHOULD be long and random: R15 asks for a generated one, and S14 for a warning below 32 characters.
+- **The means to guess the secret.** A body and its `X-Signature` are all it takes to test guesses offline, without touching the receiver ([Secrets](#secrets)). A generated secret of 32 random bytes holds. A typed one that is short or memorable does not, and whoever finds it signs data as that person from then on. So over plain HTTP a typed secret has to be long and random to hold: R15 asks for a generated one, and S14 for a warning below 32 characters.
 - **The receiver's place.** Without TLS nothing proves who answers. Whoever is on the path can answer `200` and keep what the phone sends, and the phone counts it as delivered.
 
 **An address does not prove a network.** `http://192.168.1.20:8123` is a [private address](README.md#terms), and the same address exists on every network that uses that range. At home it is the user's server. In a hotel, an office or a train it is someone else's machine, or the machine of whoever takes the address. A phone that keeps sending there hands over the health data, and with it a signature to guess the secret from. Version 1.2 called a private address "the user's own network" and allowed plain HTTP to it without asking. The rules no longer rest on the shape of the address:
@@ -85,20 +96,21 @@ The secret is the only thing that ties a request to the person who set it up.
 
 Give every person their own secret. A separate address is not enough: the signature does not cover the URL, so whoever holds a secret can sign a body for every address that accepts that secret. Several phones of one person may share a secret; people who do not trust each other may not.
 
-An address that tells people or phones apart is a routing key, not a credential. A receiver that uses `sequence` gives each phone an address of its own for another reason: so that it knows whose counter a number belongs to (R32). Do not make it guessable (`/webhook/u/42` is), and check the signature with that person's own secret. The Life Dashboard Stack's labels (`/webhook/<label>`) share one secret: they separate the phones of one household that trust each other, not people.
+An address that tells people or phones apart is a routing key, not a credential. A receiver that uses `sequence` gives each install an address of its own for another reason: so that it knows whose counter a number belongs to (R32). Do not make it guessable (`/webhook/u/42` is), and check the signature with that person's own secret. The Life Dashboard Stack's labels (`/webhook/<label>`) share one secret: they separate the phones of one household that trust each other, not people.
 
 ## Replay
 
 The signature has no timestamp and no nonce, so the protocol has no replay protection of its own. A request captured on the way, by a hop that terminates TLS or by anyone on the path of a plain `http://` address, can be sent again later, to this receiver or to any other that has the same secret, and it still verifies. What protects a receiver is what it does with a payload it has seen before.
 
-**Why the signature has no timestamp.** The only time in a request is the body's `timestamp`, which says when the payload was built, not when it was sent. Old payloads are legitimate: one waits in the outbox for days while a receiver is down, and a backfill sends years of history. A window on that time, short enough to stop a replay, would refuse those, and the phone drops a refused payload for good after a week. So a receiver does not reject a payload because of its age (R13), and uses `timestamp`, which the signature covers, to order payloads and not to refuse them. A separate signed sending time would be a change to the signature, so a major version, and it would settle less than it seems: a replay inside the window would still verify, a phone with a wrong clock would be locked out, and the storage rules below would be needed all the same. Those rules are what makes a replay harmless.
+**Why the signature has no timestamp.** The only time in a request is the body's `timestamp`, which says when the payload was built, not when it was sent. Old payloads are legitimate: one waits in the outbox for days while a receiver is down, and a backfill sends years of history. A window on that time, short enough to stop a replay, would refuse those, and the phone drops a refused payload for good after a week. So a receiver does not reject a payload because of its age (R13), nor because its `timestamp` lies in the future (R41), and uses `timestamp`, which the signature covers, to order payloads and not to refuse them. A separate signed sending time would be a change to the signature, so a major version, and it would settle less than it seems: a replay inside the window would still verify, a phone with a wrong clock would be locked out, and the storage rules below would be needed all the same. Those rules are what makes a replay harmless.
 
 What a replay does:
 
 - For a receiver that keys records on `uuid` (R7), a replayed request only delivers the same records again, which are stored once.
 - A receiver that also follows the `sequence` rules (R17, R18) does not let an old payload overrule a newer one of the same install: a skipped repeat stays skipped, and a replayed old payload cannot bring back a deleted record or an old day total.
-- **Across a new install** `sequence` starts again, and the receiver forgets the old numbers (R19). A replayed payload of the old install often has a higher `sequence` than anything the new install has sent, so by `sequence` it would win. Its `timestamp`, which the signature covers, tells it apart: it was built before the new install began. For such a payload the `timestamp` kept with every tombstone, record and day decides (R25, R38). A deleted record does not come back, a record that was edited keeps its newer copy and a day keeps its newer total, because each of those came from a payload that was built later. A receiver keeps its tombstones at least as long as its records for that reason. See [behaviour.md](behaviour.md#a-payload-of-an-earlier-install).
+- **Across a new install** `sequence` starts again, and the receiver forgets the old numbers (R19). A replayed payload of the old install often has a higher `sequence` than anything the new install has sent, so by `sequence` it would win. Its `timestamp`, which the signature covers, tells it apart: it was built before the new install began. For such a payload the [effective time](behaviour.md#effective-time) kept with every tombstone, record, day and window of buckets decides (R25, R38, R41). A deleted record does not come back, a record that was edited keeps its newer copy and a day keeps its newer total, because each of those came from a payload that was built later. A receiver keeps its tombstones at least as long as its records for that reason. See [behaviour.md](behaviour.md#a-payload-of-an-earlier-install).
 - Versions up to 1.2 left the second half of this open: R25 covered deleted records, and an old copy of an edited record or an old day total could still be put back after a new install. R38 closes it, for a replay and for a payload that simply arrives late.
+- **A `timestamp` from the future.** Nobody but the phone can set `timestamp`, but a phone's clock can be wrong. Up to 1.3 a receiver ordered by the `timestamp` as written, and one payload from the year 2099, late or replayed, was read as a new install that began in 2099. From then on the receiver took every payload of the real phone for an old one, and nothing a phone could send repaired it. A receiver now orders by the effective time, which is never later than its own clock (R41), so the next payload the phone builds is the later one again. What is left: a captured payload whose `timestamp` is still in the future counts as built at the moment it is replayed, so until that date has passed a replay can put back what it carried. The phone's next sync brings today's totals back; a record that was edited or deleted since stays as the replay left it until the phone sends it again. Such a payload exists only when the phone's clock was ahead when it was built, and the log line R41 asks for shows every one.
 - A receiver that lets the last arrival win, without `sequence`, is affected in full: a replayed old payload puts back the records, deletions and day totals it carried.
 - A receiver that stores buckets has to recognise a repeat (R10), or a replay counts samples twice.
 
@@ -111,7 +123,7 @@ A [pairing link](pairing.md) carries the address and the secret. Anyone who sees
 - **The fragment stays out of servers.** Every value is after the `#`, which a browser never sends, so the secret is not in GitHub Pages' logs, a proxy's or an access log.
 - **The browser can keep it.** A link opened in a browser can end up in its history, and in history the browser syncs to an account, before the page's script removes it from the address bar. Scanning inside the app (**Scan a pairing code**) keeps the link out of the browser. Treat a code that was opened in a browser like a password that was typed into one, and rotate it when in doubt.
 - **A landing page of another sender** reads the secret in the same way. A receiver that lets the user pick one ([pairing.md](pairing.md#landing-pages)) hands the secret to that page's script: offer only pages whose sender the user chose, and never one a request parameter names.
-- **The `lifedashboard://` scheme is not reserved.** On iOS the camera opens the `https` link in Safari, and the landing page hands the code to the app through `lifedashboard://pair`. Another app on the phone that registers the same scheme could receive the code, secret included, and which app iOS picks is not defined. On Android the main button of the landing page is an `intent://` link pinned to the app's package, but the second button, "Open in the app (other browsers)", is a bare `lifedashboard://` link with the same risk. Receivers SHOULD put the in-app scanner first in their instructions (see [pairing.md](pairing.md#what-a-receiver-shows)).
+- **The `lifedashboard://` scheme is not reserved.** On iOS the camera opens the `https` link in Safari, and the landing page hands the code to the app through `lifedashboard://pair`. Another app on the phone that registers the same scheme could receive the code, secret included, and which app iOS picks is not defined. On Android the main button of the landing page is an `intent://` link pinned to the app's package, but the second button, "Open in the app (other browsers)", is a bare `lifedashboard://` link with the same risk. That is why [pairing.md](pairing.md#what-a-receiver-shows) asks a receiver to put the in-app scanner first in its instructions.
 - **The landing page reads the secret** to build its buttons. It makes no request, but that is a property of its code, not something the browser enforces: it is as trustworthy as the repository it is served from.
 - **A QR code on a screen is a copy of the secret.** A screenshot, a shared screen, a code in a support email or in documentation all hand it out. Show it only to the signed-in user, on request, and offer a new secret in the same place.
 
