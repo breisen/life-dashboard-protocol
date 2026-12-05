@@ -32,7 +32,7 @@ jobs:
   protocol:
     runs-on: ubuntu-latest
     env:
-      PROTOCOL: "1.2.0"
+      PROTOCOL: "1.3.0"
     steps:
       - uses: actions/checkout@v7
       - name: Fetch the checker and the vectors

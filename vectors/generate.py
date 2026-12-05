@@ -43,7 +43,7 @@ MALFORMED_OUT = Path(__file__).with_name("malformed.json")
 MALFORMED_VERSION = 1
 VECTORS_VERSION = 4
 SENDER_VECTORS_VERSION = 2
-SPEC_VERSION = "1.2.0"
+SPEC_VERSION = "1.3.0"
 
 # A secret as a receiver should make one: 32 random bytes, base64url (secrets.token_urlsafe(32)).
 SECRET = "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM"

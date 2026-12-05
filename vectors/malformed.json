@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "spec": "1.2.0",
+  "spec": "1.3.0",
   "about": "Correctly signed bodies that no conforming sender writes, built by vectors/generate.py: not JSON, numbers that fit no double, half surrogate pairs, deep nesting, and payloads with every field left out or replaced by what does not belong there. Posted in order to one receiver, every request gets an HTTP status and the receiver keeps running (R39). status is what the reference receivers answer: 200, or 400 where R29, R39 or R16 say so, with a byte order mark skipped and JSON that is not an object refused. See vectors/README.md.",
   "secret": "q7Vx2LmN9pRt4KwZ8sYb3HcJ6fGd1EaU0oTiXnQyWvM",
   "requests": [

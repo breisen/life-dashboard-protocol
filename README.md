@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Spec-1.2.0-30b77e" alt="Specification version 1.2.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Spec-1.3.0-30b77e" alt="Specification version 1.3.0"></a>
   <a href="https://github.com/owen282000/life-dashboard-protocol/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/owen282000/life-dashboard-protocol/ci.yml?branch=main&label=CI" alt="CI status"></a>
   <a href="LICENSE-docs"><img src="https://img.shields.io/badge/Spec%20licence-CC%20BY%204.0-blue" alt="Specification licensed under CC BY 4.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Code%20licence-MIT-blue" alt="Schema, vectors and code licensed under MIT"></a>

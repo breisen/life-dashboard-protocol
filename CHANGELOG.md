@@ -8,6 +8,40 @@ Each version lists the app versions it describes, then what was **Added** (minor
 
 Nothing yet.
 
+## [1.3.0] - 2026-12-05
+
+The last release for a while, after a second outside review. It closes what that review found: a payload of an old install no longer overwrites newer data, every body gets an answer and is read the same way by both reference receivers, and the texts agree with each other. The Life Dashboard apps meet 1.3 as they are; [Requirements in a minor version](spec/README.md#requirements-in-a-minor-version) says why the new rules fit a minor version.
+
+### Added
+
+- R38: a receiver that lets `sequence` settle conflicts keeps the `timestamp` of the payload with every stored record and day, and a payload of an earlier install no longer replaces or deletes what came from a later payload. A security fix: after a new install, a late or replayed payload of the old install overwrote newer records and day totals. Receivers that use `sequence` have to add it.
+- R39 and the wider R29: a lone surrogate, a number no double holds and nesting deeper than 64 levels are refused with `400`, and every request gets a response. A security fix: such a body made a receiver drop the connection, stop, or store a value no database reads. S10 and S18 say the same for senders (at most 32 levels).
+- R40 and one grammar for every time in `payload.md`: RFC 3339 with `Z` or an offset and at most 9 digits in a fraction. Part of the R38 fix: receivers that read a `timestamp` differently order payloads differently.
+- S19 and a normative table of canonical exercise names in `exercise-types.md`, for a sender with a `source` of its own.
+- `method` on a bucket of `heart_rate_variability` (R28, S12, S17). No app sends it yet.
+- "Requirements in a minor version": what a minor version may ask, with R27 named as a security fix of 1.2.
+- **Vectors**: 34 cases for 1.3 (85 in all): a payload of an earlier install, fifteen forms of a time, a `sequence` that is none, bodies no parser may read differently, buckets of heart rate variability with `method`, and an exercise from another sender. `vectors/malformed.json` holds 412 bodies that no sender writes, each with the status a receiver answers.
+- `check_sender.py` checks nesting (S18), canonical exercise names (S19), `method` on a bucket (S12), the grammar of a time and the range of `sequence`.
+
+### Changed
+
+- S4 and R31: `sequence` is a whole number from 0 to 2^53 - 1; anything else reads as missing. The schema bounds it.
+- R32: `sequence` is kept per address, and each phone has an address of its own.
+- S8, S13, R26: plain HTTP goes only to an address the user entered or confirmed as `http://` and should stay on a network the user confirmed. "The user's own network" is now "private address".
+- One definition of conforming, in `spec/README.md`. A receiver may say it speaks the protocol only when the `must` cases pass on status and on stored state. The Node-RED flow and the n8n workflow are forwarders, and read a body as strictly as a receiver.
+- The specification leads: an app that sends something else than the text says has a bug, unless the text is unclear or contradicts itself.
+- `check_receiver.py` says whether a run checked status only or status and storage, and says that a receiver passes the MUST cases only after a run on status and storage. A request without a response fails its case.
+- `check_sender.py` warns about plain `http://` to every address, also a private one.
+
+### Fixed
+
+- **Security: a payload of an earlier install no longer replaces newer data in the reference receivers** (R38). Both now keep the `timestamp` with every stored record and day and order such a payload by it.
+- **Security: every body gets an answer from the reference receivers** (R39). The Python receiver closed the connection on a lone surrogate in a `uuid`, and the TypeScript receiver with `--store` stopped on a body nested ten thousand levels deep.
+- The two reference receivers read a time and a `sequence` the same way: one grammar for a time, compared to the nanosecond.
+- The schema's description named Protocol 1.0.
+- `vectors/README.md` lists `ios-body-measurements`, and CI checks that every case has a row.
+- The Node-RED example no longer points the phone at the editor's port and no longer shows health data in the Debug sidebar. The Docker examples publish the port on `127.0.0.1`.
+
 ## [1.2.0] - 2026-12-05
 
 Opens the protocol to other senders and tightens it after an outside review. The Life Dashboard apps and receivers at the versions in [spec/README.md](spec/README.md#specification-and-app-versions) meet 1.2 as they are; a 1.1 receiver reads every 1.2 payload as before and conforms once it meets R25, R27 and R29 to R33 ([Rules added in 1.2](spec/README.md#rules-added-in-12)).
@@ -82,7 +116,8 @@ The first written version. It describes what Life Dashboard for Android 1.36.0 a
 - **Vectors**: payload vectors built from the apps' documentation and code and checked against the schema, and the answer vectors copied from the Home Assistant integration.
 - **Reference receivers** in Python and TypeScript, tested against the vectors.
 
-[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.2.0...HEAD
+[Unreleased]: https://github.com/owen282000/life-dashboard-protocol/compare/1.3.0...HEAD
+[1.3.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.3.0
 [1.2.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.2.0
 [1.1.0]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.1.0
 [1.0.1]: https://github.com/owen282000/life-dashboard-protocol/releases/tag/1.0.1
