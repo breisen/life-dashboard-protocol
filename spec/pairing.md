@@ -239,7 +239,7 @@ A receiver that hands out codes shows, to the signed-in user only:
 
 And it keeps the code private:
 
-- Anyone who sees the code can sign data as that user. Show it only after sign-in, or only on the user's own network: the Stack serves its `/pair` page only to private addresses and refuses requests that came through a proxy.
+- Anyone who sees the code can sign data as that user. Show it only after sign-in, or only to a client on the receiver's own local network: the Stack serves its `/pair` page only to clients with a private address and refuses requests that came through a proxy.
 - Serve the page with `Cache-Control: no-store`, and keep the code out of emails, notifications, logs and screenshots in documentation. A screenshot or a shared screen is a copy of the secret.
 - Show the code on request, not on every visit, and offer a new secret in the same place: rotating is the answer to a code that someone else saw.
 - Check what the apps would refuse before showing a code: an address over 2048 characters, with whitespace, a comma, credentials or a non-ASCII host, or a secret over 512 characters or with whitespace. The Stack names the problem instead of showing a code that the phone refuses.

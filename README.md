@@ -40,7 +40,7 @@
 
 Your health data is on your phone. This protocol takes it from there straight to a server you run, with no service in between. The phone signs each request with the secret you set, and the format is written down here, so you can build your own receiver.
 
-The Life Dashboard app, on Android and on iPhone, reads steps, sleep, heart rate, workouts, weight and dozens of other types from the phone and posts what changed to a URL the user enters. This repository is the specification of that request: the format, the signature and the rules a receiver follows. It describes what the apps send today, and it is not theirs alone: any app may send it under its own `source`, and anyone may propose a field or a record type. [GOVERNANCE.md](GOVERNANCE.md) says how that is decided and what stays stable.
+The Life Dashboard app, on Android and on iPhone, reads steps, sleep, heart rate, workouts, weight and dozens of other types from the phone and posts what changed to a URL the user enters. This repository is the specification of that request: the format, the signature and the rules a receiver follows. It describes what the apps send today, and it leads them: an app sends a field only after a release here describes it. It is not theirs alone: any app may send it under its own `source`, and anyone may propose a field or a record type. [GOVERNANCE.md](GOVERNANCE.md) says how that is decided and what stays stable.
 
 ## Who it is for
 
@@ -101,7 +101,7 @@ To write a receiver, follow the reading order in [Start here](spec/README.md#sta
 | [Payload](spec/payload.md) | Every key, type and unit |
 | [Behaviour](spec/behaviour.md) | Repeats, ordering, deletions, backfill |
 | [Platforms](spec/platforms.md) | Android next to iOS |
-| [Exercise types](spec/exercise-types.md) | Every workout type and how Android and iOS map |
+| [Exercise types](spec/exercise-types.md) | One canonical name per workout type, and what Android and iOS send for it |
 | [Security and privacy](spec/security.md) | What the signature protects, secrets, replay, health data |
 | [Pairing](spec/pairing.md) | A link or QR code that hands the app your URL and secret |
 | [Answers](spec/answers.md) | Optional: a signed response back to the phone |
@@ -120,14 +120,16 @@ To write a receiver, follow the reading order in [Start here](spec/README.md#sta
 | Receiver | [Life Dashboard for Home Assistant](https://github.com/owen282000/life-dashboard-ha) | Sensors and long-term statistics |
 | Receiver | [Life Dashboard Stack](https://github.com/owen282000/life-dashboard-stack) | Postgres and Grafana, with Docker Compose or Helm |
 | Receiver | [Reference receivers](receivers/) in Python and TypeScript | Small, without dependencies, tested against the vectors. A place to start your own |
-| Receiver | [Node-RED flow and n8n workflow](examples/) | Check the signature, answer, and hand the payload to your own nodes |
+| Forwarder | [Node-RED flow and n8n workflow](examples/) | Check the signature, answer, and hand the payload to your own nodes. They store nothing themselves |
 
 The Python reference receiver also runs as a container, from release 1.2.0 on. [examples/docker](examples/docker/) has the details:
 
 ```sh
 export LIFE_DASHBOARD_SECRET="$(openssl rand -hex 32)"    # the app needs the same one
-docker run -d -e LIFE_DASHBOARD_SECRET -p 8765:8765 -v life-dashboard-data:/data ghcr.io/owen282000/life-dashboard-protocol-receiver:1
+docker run -d -e LIFE_DASHBOARD_SECRET -p 127.0.0.1:8765:8765 -v life-dashboard-data:/data ghcr.io/owen282000/life-dashboard-protocol-receiver:1
 ```
+
+The port is published on the loopback address only. Docker publishes a port past a host firewall such as ufw, so `-p 8765:8765` would put the receiver on every network the machine is on, without TLS. Put a reverse proxy with a certificate in front of it.
 
 Projects by others that are built on the protocol are in [ADOPTERS.md](ADOPTERS.md). Add yours with a pull request. Every sender in this table is a Life Dashboard app: there is no sender by someone else yet, and the first one is welcome.
 
@@ -166,7 +168,7 @@ This protocol is new: 1.0.0 is from 4 December 2026, and [ADOPTERS.md](ADOPTERS.
 
 ## Versioning
 
-The specification follows semantic versioning: a minor version only adds optional fields, record types and values, and anything that could break a receiver is a major version. Version 1.0 describes Android app 1.36.0 and iOS app 1.15.0 and later. See [spec/README.md](spec/README.md#versioning) and the [changelog](CHANGELOG.md).
+The specification follows semantic versioning: a minor version adds optional fields, record types and values, and anything that could break a receiver is a major version. A minor version adds or sharpens a requirement only where the known implementations already meet it, where it comes with something new and optional, or as a security fix that the changelog names. Version 1.0 describes Android app 1.36.0 and iOS app 1.15.0 and later. See [spec/README.md](spec/README.md#versioning) and the [changelog](CHANGELOG.md).
 
 What 1.x promises is in [GOVERNANCE.md](GOVERNANCE.md#what-1x-promises): no breaking change within 1.x, a 2.0 announced at least 6 months ahead, and security fixes for the latest 1.x.
 

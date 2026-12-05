@@ -76,11 +76,11 @@ A request is one of these. The table is for reading a body; a receiver does not 
 
 | Field | Type | Present |
 |---|---|---|
-| `timestamp` | date-time | Always: when the payload was built |
+| `timestamp` | date-time | Always: when the payload was built. Receivers order payloads by it where `sequence` cannot (R25, R38), so it follows the grammar under [Times](#times) to the letter |
 | `app_version` | string | Always, except on a test ping from Android before 1.22.0: the sender's own version, such as `"1.36.0"`. Any string: each sender numbers its own releases |
 | `source` | string | Always: `health_connect` (Android, health data), `healthkit_ios` (iOS, health data), `screen_time` (screen time), or another sender's own value: [The source field](#the-source-field) |
 | `timezone` | string | Sync, deletion, backfill and Screen Time payloads: the phone's IANA time zone when the payload was built, such as `"Europe/Amsterdam"` |
-| `sequence` | integer | Sync, deletion, backfill and Screen Time payloads: a counter per install that only goes up, see [behaviour.md](behaviour.md#sequence-and-ordering) |
+| `sequence` | integer | Sync, deletion, backfill and Screen Time payloads: a counter per install that only goes up, a whole number from 0 to 9007199254740991 (S4), see [behaviour.md](behaviour.md#sequence-and-ordering) |
 | One key per [record type](#record-types) | array | Only when it holds at least one record |
 | `daily_totals` | array | Sync payloads with records, and backfill payloads, when there are totals and the user did not switch them off: [Daily totals](#daily-totals) |
 | `_resolutions` | object | When a series is sent as buckets: [Buckets](#buckets) |
@@ -109,7 +109,7 @@ A request is one of these. The table is for reading a body; a receiver does not 
 
 - **`screen_time` means a Screen Time payload, every other value a health payload.** That is the whole rule for a receiver: it does not need to know a value to read the payload, and it does not reject one it does not know (R4).
 - **A sender that is not a Life Dashboard app uses a value of its own** (S11): a lowercase identifier of 2 to 64 characters that matches `^[a-z][a-z0-9_.-]{1,63}$`, the same on every payload it sends, test pings included. It SHOULD start with a name the sender controls, such as a reversed domain name (S16): `com.example.healthapp`, `io.github.someone.sleeplogger`. There is no registry of values; the prefix is what keeps two senders apart.
-- **`health_connect` and `healthkit_ios` say more than a name.** A receiver reads the method of `heart_rate_variability` from them (R28), and applies the rules for sessions the iOS app builds itself to `healthkit_ios` only (R21). A payload with another `source` gets neither: its records are upserted on `uuid` like any other, and its heart rate variability carries `method` (S12).
+- **`health_connect` and `healthkit_ios` say more than a name.** A receiver reads the method of `heart_rate_variability` from them (R28), and applies the rules for sessions the iOS app builds itself to `healthkit_ios` only (R21). A payload with another `source` gets neither: its records are upserted on `uuid` like any other, its heart rate variability carries `method` (S12), and the `type` of its exercises is a canonical name (S19).
 - **A receiver SHOULD keep `source` with what it stores** (R36), so that a weight from one sender and a weight from another can be told apart later. The `source` inside a record is something else: the app or device that wrote that record on the phone, see [Records](#records).
 
 A sync from another sender:
@@ -131,7 +131,7 @@ A sync from another sender:
 
 **Absent, not empty.** A field without a value is left out. The apps do not send `null` for a missing value (the exception is inside `_diagnostics`) and do not send an empty record array. A missing field means unknown, never 0.
 
-**Times.** Every time is an instant in UTC, in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) form with `Z`: `2026-12-01T06:12:00Z` (S5). Android can add a fraction of 3, 6 or 9 digits (`2026-12-01T08:41:17.203Z`); iOS sends whole seconds. Use a parser that accepts all of these. In JavaScript, `Date.parse` does. In Python before 3.11, replace a trailing `Z` with `+00:00` and cut the fraction to 6 digits before `datetime.fromisoformat`. The one time that is not written in UTC is `slots[].start` in a [Screen Time payload](#screen-time-payload), which carries the phone's offset.
+**Times.** Every time is an instant in UTC with `Z`: `2026-12-01T06:12:00Z` (S5). Android can add a fraction of 3, 6 or 9 digits (`2026-12-01T08:41:17.203Z`); iOS sends whole seconds. The one time that is not written in UTC is `slots[].start` in a [Screen Time payload](#screen-time-payload), which carries the phone's offset. The exact form, and how a receiver reads it, is under [Times](#times).
 
 On iOS, `duration_seconds` is computed from the exact times before they are cut to whole seconds, so it can differ by one second from `end_time` minus `start_time` as written.
 
@@ -141,9 +141,62 @@ On iOS, `duration_seconds` is computed from the exact times before they are cut 
 
 **Dates.** A `date` is a local day as `YYYY-MM-DD`. iOS cuts days in the phone's zone at the moment the payload was built, the zone named by `timezone`, also for the earlier days in the payload. Android asks Health Connect for local days, and Health Connect places each record by the UTC offset the record was written with; that is the zone of `timezone` unless the user travelled or a record came from a device in another zone. A record that crosses midnight counts in both days, in proportion, on both platforms, so a day's total is not the sum of the records whose `start_time` falls on that date. The exception is `screen_time[].date`, see [Screen Time payload](#screen-time-payload). What this means for a user who travels is under [Which day a record belongs to](#which-day-a-record-belongs-to).
 
-**Numbers.** A field listed as integer is a JSON integer. A field listed as number is a decimal. Android always writes it with a decimal point (`75.0`, `1840.0`), and very small or large values can come in exponent notation (`1.0E-4`). iOS rounds to a fixed number of decimals per field and drops trailing zeros, so `97.0` arrives as `97`. Read every number field as a float.
+**Numbers.** A field listed as integer is a JSON integer. A field listed as number is a decimal. Android always writes it with a decimal point (`75.0`, `1840.0`), and very small or large values can come in exponent notation (`1.0E-4`). iOS rounds to a fixed number of decimals per field and drops trailing zeros, so `97.0` arrives as `97`. Read every number field as a float. Every number is one a finite double holds (S10): a body with `1e400` in it is refused as a whole ([transport.md](transport.md#parsing-the-body)).
 
 **Units.** Fixed per field and named in the tables below: meters, kilograms, kcal, liters, degrees Celsius, mmHg, mmol/L, percent from 0 to 100. The unit the user or the source app chose does not change them.
+
+### Times
+
+Every time in a payload has one form: the top-level `timestamp`, the times of records, stages, buckets and windows, `last_used`, `slots[].start`, and the times in `metadata`, `records_outside_window` and `_diagnostics`. The form is [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) with some of its choices taken away, so that every sender writes a time, and every receiver reads it, in the same way:
+
+```
+time   = date "T" clock zone
+date   = year "-" month "-" day                       ; 4, 2 and 2 digits
+clock  = hour ":" minute ":" second [ "." 1*9DIGIT ]  ; 2 digits each
+zone   = "Z" / ( "+" / "-" ) hour ":" minute          ; 2 digits each
+```
+
+- `year` is `0001` to `9999`, `month` is `01` to `12`, and `day` is a day that month has: `2026-02-30` is not a time.
+- `hour` is `00` to `23`, `minute` and `second` are `00` to `59`. There is no `24:00:00` and no leap second `60`.
+- The fraction is a `.` and 1 to 9 digits, or it is left out. A tenth digit is not cut off: the string does not match.
+- The zone is always there: `Z`, or an offset from UTC with hours `00` to `23`, a colon and minutes `00` to `59`. `-00:00` means the same as `+00:00` and `Z`.
+- `T` and `Z` are capitals, the digits are the ASCII digits `0` to `9`, and nothing stands before or after: no space and no line break.
+
+As one regular expression, matched against the whole string. It leaves two checks to code: the year is not `0000`, and the month has that day.
+
+```
+^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
+```
+
+| String | Is it a time |
+|---|---|
+| `2026-12-01T06:12:00Z` | Yes |
+| `2026-12-01T06:12:00.5Z`, `2026-12-01T06:12:00.203Z`, `2026-12-01T06:12:00.203417559Z` | Yes: a fraction of 1 to 9 digits |
+| `2026-12-01T07:12:00+01:00` | Yes, and the same instant as `2026-12-01T06:12:00Z` |
+| `2026-11-30T22:12:00.5-08:00` | Yes, and the same instant as `2026-12-01T06:12:00.5Z` |
+| `2026-12-01T06:12:00+00:00`, `2026-12-01T06:12:00-00:00` | Yes, and the same instant as `2026-12-01T06:12:00Z` |
+| `2026-12-01T06:12:00` | No: no zone |
+| `2026-12-01 06:12:00Z` | No: a space for the `T` |
+| `2026-12-01t06:12:00z` | No: lower case |
+| `2026-12-01T06:12Z` | No: no seconds |
+| `2026-12-01` | No: a date |
+| `20261201T061200Z` | No: no separators |
+| `2026-12-01T06:12:00+0100`, `2026-12-01T06:12:00+01` | No: an offset without a colon, or without minutes |
+| `2026-12-01T06:12:00.Z`, `2026-12-01T06:12:00,5Z` | No: an empty fraction, a comma |
+| `2026-12-01T06:12:00.2034175591Z` | No: 10 digits in the fraction |
+| `2026-12-01T06:12:60Z`, `2026-12-01T24:00:00Z` | No: a second 60, an hour 24 |
+| `2026-02-30T06:12:00Z`, `0000-01-01T00:00:00Z` | No: a day that does not exist, the year 0000 |
+| `2026-12-01T06:12:00Z` with a space or a line break before or after it | No |
+| `1796105520`, as a string or as a number | No: not this form |
+
+**What a sender writes.** An instant in UTC with `Z` (S5). Android writes no fraction or one of 3, 6 or 9 digits, iOS whole seconds. Only `slots[].start` carries an offset.
+
+**What a receiver does.** A receiver that compares times, to recognise a new install (R19), for a tombstone (R25), for a payload of an earlier install (R38) or for nights that overlap (R21), reads them by this grammar and no other (R40):
+
+- A time is the instant it names. `2026-12-01T07:12:00+01:00` and `2026-12-01T06:12:00Z` are equal, and a time with an offset from a sender that should have written `Z` is still read.
+- Compare the instants, never the strings, and to the last digit: `06:12:00.000000001Z` is later than `06:12:00Z`. Keep the whole seconds and the nanoseconds as two integers. A floating-point number of seconds, or a JavaScript `Date`, which stops at milliseconds, calls two different times equal, and then two receivers disagree on which payload is the later one.
+- A string that does not match, or a value that is not a string, is a missing time. The receiver does not guess what was meant and does not reject the payload for it. A missing time is not earlier or later than any other.
+- A general date parser reads more than this grammar: JavaScript's `Date.parse` takes a time without a zone as local time, and Python's `datetime.fromisoformat` takes a space for the `T`. Check the form first, then compute the instant.
 
 ### Which day a record belongs to
 
@@ -273,8 +326,8 @@ On iOS every sample has a `uuid` of its own. `activity_rings` is the one record 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `type` | string | Android: Health Connect's [exercise type constant](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSessionRecord) as a string of digits, `"56"` for running. iOS: the HealthKit activity in snake_case, `"running"`. Every value is listed in [exercise-types.md](exercise-types.md) |
-| `name` | string | Android: Health Connect's name for that constant in lower case, such as `"running"` or `"strength_training"`. Left out for a constant the app does not know |
+| `type` | string | The activity. Android: Health Connect's [exercise type constant](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/ExerciseSessionRecord) as a string of digits, `"56"` for running. iOS: the HealthKit activity in snake_case, `"running"`. Another sender: a canonical name (S19). Every value and its meaning is in [exercise-types.md](exercise-types.md) |
+| `name` | string | The canonical name of the activity. Android: Health Connect's name for that constant in lower case, such as `"running"` or `"strength_training"`; left out for a constant the app does not know. iOS sends none. Another sender MAY send it, with the same value as its `type` |
 | `title` | string | Android: what the user or the recording app called the session. Left out when there is none |
 | `duration_seconds` | integer | `end_time` minus `start_time`, pauses included |
 | `kcal` | number | Active energy of the session in kcal. Optional, never 0 |
@@ -284,7 +337,7 @@ On iOS every sample has a `uuid` of its own. `activity_rings` is the one record 
 
 `kcal` and `meters` are left out when the session has no such figure, when the figure is 0, when the user does not send active calories or distance, and on Android when the app ran out of time to ask for them in that sync. Read a missing one as unknown: when a stored copy of the same `uuid` has the figure, keep it (R34).
 
-For one activity name across platforms, use `name` on Android and `type` on iOS, then map them with the table in [exercise-types.md](exercise-types.md).
+Every activity has one canonical name with one meaning, whichever sender reports it. [exercise-types.md](exercise-types.md#canonical-names) lists the names and says how to read one from `name`, `type` and the payload's `source`.
 
 #### Planned exercise
 
@@ -402,15 +455,24 @@ Only `date` is always there. A ring without a goal and without progress is left 
 ]
 ```
 
+and which one a bucket holds:
+
+```json
+"heart_rate_variability": [
+  { "bucket_start": "2026-12-01T03:00:00Z", "bucket_end": "2026-12-01T03:15:00Z",
+    "sample_count": 3, "avg": 41.8, "min": 38.2, "max": 45.1, "method": "rmssd" }
+]
+```
+
 | `method` | Meaning |
 |---|---|
 | `rmssd` | Root mean square of successive differences |
 | `sdnn` | Standard deviation of the intervals between normal heartbeats |
 
-- `method` is optional, and the apps do not send it yet (Android 1.36.0, iOS 1.16.0). A sender SHOULD send it (S17), and a sender with a `source` of its own MUST (S12).
+- `method` is optional, and the apps do not send it yet (Android 1.36.0, iOS 1.16.0). A sender SHOULD send it (S17), and a sender with a `source` of its own MUST (S12), on records and on buckets.
 - A record without `method` is read by the payload's `source`: `health_connect` is RMSSD, `healthkit_ios` is SDNN. For any other `source` the method is unknown.
-- A [bucket](#buckets) has no `method`. Read a bucketed series by `source` in the same way.
-- A receiver SHOULD NOT put both methods into one series (R28). Keep one series per method, or keep the method with every value, and do not compare or average across them.
+- A [bucket](#buckets) of `heart_rate_variability` carries `method` in the same way, from version 1.3: the one method of every value that went into it. A sender does not put values of two methods into one bucket, and since a bucket is known by its window alone (R33), it sends one method per window. A bucket without `method` is read by `source`, like a record.
+- A receiver SHOULD NOT put both methods into one series (R28). Keep one series per method, or keep the method with every value and every stored window, and do not compare, average or combine across them.
 
 #### Context of a reading
 
@@ -569,6 +631,7 @@ The user can have a dense series sent as one value per time window instead of pe
 | `avg`, `min`, `max` | number | Measured series only |
 | `total` | number | Accumulated series only |
 | `sources` | array of strings | The `source` values of the records that went in. Left out when there are none |
+| `method` | string | `heart_rate_variability` only: `rmssd` or `sdnn`, the method of every value that went in. Optional, see [Heart rate variability](#heart-rate-variability) |
 | `complete` | `true` | Accumulated series only, and only when the bucket holds every record of the window. Decides how to merge, see [behaviour.md](behaviour.md#buckets) |
 
 - Measured series are averaged: `heart_rate`, `heart_rate_variability`, `oxygen_saturation`, `respiratory_rate`, and on Android `speed`, `power`, `cycling_pedaling_cadence`, `steps_cadence`, `skin_temperature`.

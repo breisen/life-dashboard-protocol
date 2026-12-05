@@ -32,7 +32,7 @@ Authorization: Bearer <a header the user added>
 | `X-Signature` | `sha256=<lowercase hex>`, only when the user set a signing secret for this address |
 | Other headers | Whatever the user added for this address, such as `Authorization`. An address added by [pairing](pairing.md) starts with none |
 | TLS | `https://`, with a certificate the phone trusts. A sender never turns `https://` into `http://` (S8). Android trusts the system's certificate authorities only, not ones the user installed. iOS leaves trust to the system, which includes a certificate authority profile the user installed and fully trusted. Both apps can present a client certificate (mTLS) when the user installed one |
-| Plain `http://` | Only to an address on [the user's own network](README.md#terms), or when the user asked for it (S8). Android: after the user switches on plain HTTP, one switch for the whole app that pairing an `http://` code also switches on; it then applies to every address. iOS: to an IP address (a public one too), a `.local` name or a name without a dot; other names are refused by iOS. What plain HTTP exposes is in [security.md](security.md#tls-and-plain-http) |
+| Plain `http://` | Only to an address the user entered or confirmed as `http://` (S8), and preferably only while the phone is on a network the user confirmed for it (S13). Android: after the user switches on plain HTTP, one switch for the whole app that pairing an `http://` code also switches on; it then applies to every address, on every network. iOS: to an IP address (a public one too), a `.local` name or a name without a dot; other names are refused by iOS. What plain HTTP exposes is in [security.md](security.md#tls-and-plain-http) |
 
 A sender has a list of addresses. Every payload goes to every address in the list, each signed with that address's own secret and sent with that address's own headers. What is set for one address is never sent to another.
 
@@ -72,7 +72,7 @@ The signature has no timestamp or nonce and does not cover the URL, so a capture
 
 ## Parsing the body
 
-The body is one JSON object in UTF-8, as [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) defines JSON (S1). A sender writes no byte order mark and no token JSON does not have (S10). A receiver verifies the signature over the bytes as they arrived and then parses them just as strictly (R29), so that every receiver gives the same answer to the same bytes:
+The body is one JSON object in UTF-8, as [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) defines JSON (S1). A sender writes no byte order mark, no token JSON does not have, no string that is not valid Unicode and no number beyond a double (S10), and nests its arrays and objects at most 32 levels deep (S18). A receiver verifies the signature over the bytes as they arrived and then parses them just as strictly (R29, R39), so that every receiver gives the same answer to the same bytes. And it always gives one: whatever a body holds, a request that was read gets an HTTP status, never a closed connection and never a receiver that stopped (R39). After `401` for a signature that does not match, that status is `400` for a body this table refuses and `2xx` for every other.
 
 | Body | What a receiver does |
 |---|---|
@@ -80,15 +80,26 @@ The body is one JSON object in UTF-8, as [RFC 8259](https://www.rfc-editor.org/r
 | Starts with a UTF-8 byte order mark, the bytes `EF BB BF` | MAY skip the mark and read what follows; the [reference receivers](../receivers/) do, and respond with `2xx`. A receiver that does not skip it responds with `400`. The signature covers the mark either way |
 | Bytes that are not UTF-8 | Stores nothing and responds with `400` (R29) |
 | `NaN`, `Infinity`, `-Infinity`, or anything else JSON does not have: a comment, a trailing comma, a single-quoted string | Stores nothing and responds with `400` (R29) |
+| A string that is not valid Unicode: a lone surrogate such as `"\ud800"`, in a value or in a key | Stores nothing and responds with `400` (R29) |
+| A number that no finite double holds, such as `1e400` or `-1e400` | Stores nothing and responds with `400` (R29) |
+| Arrays and objects nested deeper than 64 levels | Stores nothing and responds with `400` (R39) |
 | JSON that is not an object: an array, a string, a number | Stores nothing, and MAY respond with `400` |
 | `"protocol": null` | Reads it as a body without `protocol`, so as 1.x (R30) |
+| A `sequence` that is not a whole number from 0 to 9007199254740991, such as `-1`, `1842.5`, `"1842"` or `9007199254740992` | Reads it as a body without `sequence` and applies the payload (R31) |
+| A time that does not match the [grammar](payload.md#times), such as `"2026-12-01 06:12:00"` | Reads it as a missing time and applies the payload (R40) |
 | A `protocol` with a major version other than `1` | Does not read it as 1.x (R11) and responds with `400` (R16). The reference receivers treat a `protocol` that is not a string, such as the number `2`, the same way |
+
+What the three rows added in version 1.3 mean exactly:
+
+- **A string that is not valid Unicode.** In a JSON string, an escape from `\ud800` to `\udbff` has to be followed at once by one from `\udc00` to `\udfff`, and an escape of the second kind never stands alone. `"\ud83d\ude00"` is one character. `"\ud800"` and `"\ude00"` are not text: they cannot be written as UTF-8, so they cannot be stored or handed on. The grammar of RFC 8259 lets them through and calls the result unpredictable; this protocol refuses them, in a value and in a key.
+- **A number that no finite double holds.** `1e400` is valid JSON and no IEEE 754 double: a parser makes infinity, `null` or an error of it. A number whose value rounds to infinity as a double is refused like `Infinity` itself, also when it is written as an integer of several hundred digits. A number that only loses digits is fine: `12345678901234567890` and `1e-400` are read as the nearest double.
+- **Levels of nesting.** The top-level object is level 1, an array or object directly inside it is level 2, and so on. Strings, numbers, `true`, `false` and `null` are not a level, so `{"steps":[{"count":412}]}` has 3. The deepest body of the apps, a `planned_exercise` with performance targets, has 9. A sender stays at or below 32 (S18). A receiver reads 64 and refuses a body with a 65th (R39), so it never refuses what a conforming sender wrote. Count the levels before or while parsing, not afterwards: a body of ten thousand `[` is small, and it is the parser, or the code that walks the parsed value, that runs out of stack.
 
 Most JSON parsers are stricter or looser than this by default, so check yours:
 
-- Python's `json.loads` accepts `NaN` and `Infinity`. Pass `parse_constant` a function that raises, and decode the bytes with `body.decode("utf-8")` so that invalid UTF-8 raises too.
-- JavaScript's `JSON.parse` refuses `NaN`, but `Buffer.toString("utf8")` replaces invalid bytes without an error. Decode with `new TextDecoder("utf-8", { fatal: true })`.
-- A parser that reads `NaN` stores a value that no other receiver, database or chart reads the same way, which is why R29 is a MUST.
+- Python's `json.loads` accepts `NaN` and `Infinity`, reads `1e400` as `inf`, keeps a lone surrogate, and raises `RecursionError` on deep nesting. Pass `parse_constant` a function that raises and `parse_float` one that refuses a value that is not finite, refuse an integer that `float()` cannot hold, catch `RecursionError`, and decode the bytes with `body.decode("utf-8")` so that invalid UTF-8 raises too. A lone surrogate shows when the parsed value is written again: `json.dumps(value, ensure_ascii=False).encode("utf-8")` raises on one.
+- JavaScript's `JSON.parse` refuses `NaN`, but reads `1e400` as `Infinity` and keeps a lone surrogate, and `Buffer.toString("utf8")` replaces invalid bytes without an error. Decode with `new TextDecoder("utf-8", { fatal: true })`, and walk the parsed value once: `Number.isFinite` for every number, `isWellFormed()` for every string and key.
+- A parser that reads `NaN` or `1e400` stores a value that no other receiver, database or chart reads the same way, which is why R29 is a MUST.
 
 The apps never send any of these bodies. A `400` here means the same as elsewhere: the payload stays queued for a week and is then dropped, see [Responses](#responses).
 

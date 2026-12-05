@@ -59,7 +59,7 @@ In `daily_totals`, `elevation_gained_meters` and `wheelchair_pushes` come from A
 
 | Key | Android | iOS |
 |---|---|---|
-| `exercise.type` | Health Connect's constant as digits: `"56"`. The name is in `name`: `"running"` | A name: `"running"`, `"hiit"`, `"other"`. The names come from HealthKit and do not always match Android's `name`; [exercise-types.md](exercise-types.md) lists both and which ones mean the same activity |
+| `exercise.type` | Health Connect's constant as digits: `"56"`. The name is in `name`: `"running"` | A name: `"running"`, `"hiit"`, `"other"`. The names come from HealthKit. For 68 of the 84 it is the canonical name that Android sends in `name`; the other 16 are mapped in [exercise-types.md](exercise-types.md#ios) |
 | `exercise` | Also `name`, `title`, `segments`, `laps` | None of those four |
 | `exercise.kcal`, `exercise.meters` | What the app that wrote the session recorded between its start and end. A total of 0 is left out, and so is a figure the app ran out of time to ask for in that sync | HealthKit's own figures for the workout. A total of 0 is left out |
 | `heart_rate_variability_millis` | RMSSD | SDNN. Not the same number, so not one series (R28). Neither app sends `method` yet; a receiver reads the method from `source`, see [payload.md](payload.md#heart-rate-variability) |
@@ -111,7 +111,7 @@ The [transport](transport.md) is the same. The differences a receiver can notice
 
 | | Android | iOS |
 |---|---|---|
-| Plain `http://` | After the user switches it on, for every address | To an IP address (a public one too), a `.local` name or a name without a dot. Other names are refused by iOS |
+| Plain `http://` | After the user switches it on, for every address, on every network | To an IP address (a public one too), a `.local` name or a name without a dot, on every network. Other names are refused by iOS |
 | Server certificate | Trusted by the system's certificate authorities; ones the user installed are not trusted | Trusted by iOS, which includes a certificate authority profile the user installed and fully trusted |
 | A payload refused with `400`, `413` or `422` | Offered again on every sync for a week, then dropped | Offered again once a day. Dropped once it is older than 7 days and a delivery of it fails again |
 | A payload that fails with another status (`401`, `5xx`, ...) | Kept until it is delivered | Dropped once it is older than 7 days and the receiver answers it with a failure again. Kept while the receiver does not answer at all |
@@ -138,6 +138,7 @@ Version 1.0 describes Android 1.36.0 and iOS 1.15.0 and later. Phones that were 
 | `slots`, `slot_minutes` | Android 1.35.0 |
 | `writeback` on a test ping | Android 1.32.0, iOS 1.13.0 |
 | `method` on `heart_rate_variability`, `relation_to_meal` and `meal_type` on `blood_glucose`, `body_position` and `measurement_location` on `blood_pressure` | Every app version so far: version 1.2 of this specification describes them before an app sends them |
+| `method` on a bucket of `heart_rate_variability` | Every app version so far: version 1.3 describes it before an app sends it |
 | `app_version` on a test ping | Android 1.22.0. The schema requires `app_version`, so such a ping does not validate; a receiver stores nothing from a ping either way |
 
 Android 1.18.0 through 1.21.0 could name a `uuid` in `deleted_records` and send it as a record in the same payload. Applying deletions before records, as [behaviour.md](behaviour.md#deletions) says, handles that.

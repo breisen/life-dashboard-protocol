@@ -46,18 +46,27 @@ It does not give:
 
 Use `https://`. Every hop that terminates TLS reads all of the health data in clear: Home Assistant Cloud webhooks on `hooks.nabu.casa`, a tunnel such as Cloudflare Tunnel, a reverse proxy, a TLS inspection box on a company network. Choose those hops as you would choose who stores the data.
 
-Over plain HTTP anyone on the path reads the body, the custom headers the user added (such as `Authorization`) and the response, including the readings of a [signed answer](answers.md). The signature still detects a changed body, but a captured request can be replayed. Plain HTTP is for a home network the user controls, and the rules say so:
+Over plain HTTP anyone on the path reads the body, the custom headers the user added (such as `Authorization`), the `X-Signature` header and the response, including the readings of a [signed answer](answers.md). That gives an attacker on the path four things:
 
-- **The user's own network** is an address whose host is an IP address in a private range (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback address (`127.0.0.0/8`, `::1`), a link-local address (`169.254.0.0/16`, `fe80::/10`), an IPv6 unique local address (`fc00::/7`), or a name that ends in `.local` ([Terms](README.md#terms)). A sender decides this from the address as written. It does not look the name up.
-- **A sender** never turns `https://` into `http://`, by itself or by following a redirect, and sends plain HTTP outside the user's own network only when the user asked for exactly that: by entering or confirming the address as `http://`, or through a setting (S8). It SHOULD warn before it does (S13): the address is readable by everyone on the way.
-- **A receiver** SHOULD be reachable over `https://`, and SHOULD give out a plain `http://` address, in a pairing code or in its instructions, only when that address is on the user's own network (R26). A receiver on a home server that is reached as `http://192.168.1.20:8123` is in order; one that hands out `http://health.example.com` is not.
+- **The health data** of every payload that passes.
+- **Requests to send again.** The signature still detects a changed body, but a captured request verifies again later ([Replay](#replay)).
+- **The means to guess the secret.** A body and its `X-Signature` are all it takes to test guesses offline, without touching the receiver ([Secrets](#secrets)). A generated secret of 32 random bytes holds. A typed one that is short or memorable does not, and whoever finds it signs data as that person from then on. So over plain HTTP a typed secret SHOULD be long and random: R15 asks for a generated one, and S14 for a warning below 32 characters.
+- **The receiver's place.** Without TLS nothing proves who answers. Whoever is on the path can answer `200` and keep what the phone sends, and the phone counts it as delivered.
+
+**An address does not prove a network.** `http://192.168.1.20:8123` is a [private address](README.md#terms), and the same address exists on every network that uses that range. At home it is the user's server. In a hotel, an office or a train it is someone else's machine, or the machine of whoever takes the address. A phone that keeps sending there hands over the health data, and with it a signature to guess the secret from. Version 1.2 called a private address "the user's own network" and allowed plain HTTP to it without asking. The rules no longer rest on the shape of the address:
+
+- **A sender** never turns `https://` into `http://`, by itself or by following a redirect, and sends plain HTTP only to an address the user entered or confirmed as `http://` (S8).
+- **A sender SHOULD send plain HTTP only on a confirmed network** (S13): a network the user confirmed for that address, such as the Wi-Fi network the phone was on when the address was set up, or a VPN the user named. On every other network it holds its deliveries. They stay in [the outbox](behaviour.md#the-outbox) like any payload that could not be delivered, and go out when the phone is back.
+- **A sender that sends plain HTTP on any network SHOULD warn** (S13), when the address is added: everyone on a network the phone joins can read what it sends and answer in the receiver's place.
+- **A confirmed network narrows the risk and does not end it.** The name of a Wi-Fi network can be imitated, and other people can be on the real one. Only TLS proves the receiver.
+- **A receiver** SHOULD be reachable over `https://`, and SHOULD give out a plain `http://` address, in a pairing code or in its instructions, only when it is a private address (R26). A receiver on a home server that is reached as `http://192.168.1.20:8123` is in order; one that hands out `http://health.example.com` is not.
 
 What the apps do:
 
-- On Android plain HTTP is off until the user switches it on. It is one switch for the whole app, described there as meant for a LAN or a VPN, and pairing an `http://` code offers it on the confirmation sheet. From then on every `http://` address is accepted, on any network, to any host, without a second warning for an address outside the user's own network.
-- On iOS the system decides: plain HTTP goes to IP addresses (public ones too), `.local` names and names without a dot, and iOS refuses it to other names. The pairing sheet warns when the address is a public IP address. An `http://` address with a public IP address that is typed by hand is accepted without that warning.
+- On Android plain HTTP is off until the user switches it on. It is one switch for the whole app, described there as meant for a LAN or a VPN, and pairing an `http://` code offers it on the confirmation sheet. From then on every `http://` address is accepted, on any network, to any host.
+- On iOS the system decides: plain HTTP goes to IP addresses (public ones too), `.local` names and names without a dot, and iOS refuses it to other names. The pairing sheet warns when the address is a public IP address.
 
-Both meet S8. The warning of S13 is missing in the two places named.
+Both meet S8: every `http://` address they send to was entered or confirmed by the user. Neither does what S13 asks. The apps do not bind an address to a network: they send plain HTTP on whatever network the phone is on, and the warnings they give do not say that anyone on another network can read and answer. Until an app release changes that, plain HTTP from the apps fits a phone that stays on the network it was set up on, and `https://` is the answer for every other.
 
 Certificates: Android trusts only the system's certificate authorities, so a receiver with a self-signed certificate or a private certificate authority fails on Android. iOS also trusts a certificate authority profile the user installed and fully trusted. Both apps can present a client certificate (mTLS) when the user installed one.
 
@@ -65,7 +74,7 @@ Certificates: Android trusts only the system's certificate authorities, so a rec
 
 The secret is the only thing that ties a request to the person who set it up.
 
-- One captured request, body and `X-Signature`, is enough to test guesses for the secret offline, at billions per second, without touching the receiver. A short or memorable secret falls quickly.
+- One captured request, body and `X-Signature`, is enough to test guesses for the secret offline, at billions per second, without touching the receiver. A short or memorable secret falls quickly. Over `https://` only a hop that terminates TLS sees a request; over plain HTTP everyone on the path does ([TLS and plain HTTP](#tls-and-plain-http)).
 - A receiver SHOULD require a secret (R15) and use a generated one. Whatever generates a secret for the user, a receiver, a pairing flow or a sender, MUST take at least 32 bytes from a cryptographically secure random generator and write them without losing entropy (R27, S9): `secrets.token_hex(32)` in Python and `crypto.randomBytes(32).toString("hex")` in Node.js give 64 hex characters, which is what the integration, the Stack and both apps make. Hashing a password, a timestamp or a device name does not count, whatever its length.
 - Both apps have a **Generate** button for a secret that is then typed into a receiver by hand.
 - A secret the user typed is not generated, and R27 does not apply to it. A sender SHOULD warn when it is shorter than 32 characters (S14) and still accepts it: receivers that were set up with a short secret exist, and refusing it would cut them off. The apps accept any non-empty secret and do not warn yet.
@@ -76,7 +85,7 @@ The secret is the only thing that ties a request to the person who set it up.
 
 Give every person their own secret. A separate address is not enough: the signature does not cover the URL, so whoever holds a secret can sign a body for every address that accepts that secret. Several phones of one person may share a secret; people who do not trust each other may not.
 
-An address that tells people apart is a routing key, not a credential. Do not make it guessable (`/webhook/u/42` is), and check the signature with that person's own secret. The Life Dashboard Stack's labels (`/webhook/<label>`) share one secret: they separate the phones of one household that trust each other, not people.
+An address that tells people or phones apart is a routing key, not a credential. A receiver that uses `sequence` gives each phone an address of its own for another reason: so that it knows whose counter a number belongs to (R32). Do not make it guessable (`/webhook/u/42` is), and check the signature with that person's own secret. The Life Dashboard Stack's labels (`/webhook/<label>`) share one secret: they separate the phones of one household that trust each other, not people.
 
 ## Replay
 
@@ -88,8 +97,8 @@ What a replay does:
 
 - For a receiver that keys records on `uuid` (R7), a replayed request only delivers the same records again, which are stored once.
 - A receiver that also follows the `sequence` rules (R17, R18) does not let an old payload overrule a newer one of the same install: a skipped repeat stays skipped, and a replayed old payload cannot bring back a deleted record or an old day total.
-- **Across a new install** `sequence` starts again, and the receiver forgets the old numbers (R19). A replayed payload of the old install can then no longer be told from a new one by its `sequence`. For deleted records the `timestamp` kept with each tombstone decides instead (R25): a record does not come back from a payload built before the deletion, so a replay cannot revive it, and a receiver keeps its tombstones at least as long as its records for that reason. See [behaviour.md](behaviour.md#tombstones).
-- What R25 does not cover: after a new install, a replayed payload of the old install can still put back an older copy of a record that was edited since, or an older day total, until the phone sends that record or day again. A receiver that wants to close this too keeps the payload `timestamp` with every record and day and applies the same comparison.
+- **Across a new install** `sequence` starts again, and the receiver forgets the old numbers (R19). A replayed payload of the old install often has a higher `sequence` than anything the new install has sent, so by `sequence` it would win. Its `timestamp`, which the signature covers, tells it apart: it was built before the new install began. For such a payload the `timestamp` kept with every tombstone, record and day decides (R25, R38). A deleted record does not come back, a record that was edited keeps its newer copy and a day keeps its newer total, because each of those came from a payload that was built later. A receiver keeps its tombstones at least as long as its records for that reason. See [behaviour.md](behaviour.md#a-payload-of-an-earlier-install).
+- Versions up to 1.2 left the second half of this open: R25 covered deleted records, and an old copy of an edited record or an old day total could still be put back after a new install. R38 closes it, for a replay and for a payload that simply arrives late.
 - A receiver that lets the last arrival win, without `sequence`, is affected in full: a replayed old payload puts back the records, deletions and day totals it carried.
 - A receiver that stores buckets has to recognise a repeat (R10), or a replay counts samples twice.
 

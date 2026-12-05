@@ -13,7 +13,7 @@ Decisions are made in public, in this repository:
 - The reason for a decision is written in that issue or pull request, also when the answer is no.
 - Security reports are the one exception, see [SECURITY.md](SECURITY.md). Their outcome is published afterwards.
 
-The Life Dashboard apps have no shortcut. A field they want goes through the same issue and the same release as anyone else's, and they send it only after a release here describes it. Both apps check that in CI.
+The Life Dashboard apps have no shortcut. A field they want goes through the same issue and the same release as anyone else's, and they send it only after a release here describes it. Both apps check that in CI. The specification leads them: where an app sends something else than the text says, the app has a bug, unless the text is unclear or contradicts itself ([Problems and changes](spec/README.md#problems-and-changes)).
 
 ## Who can propose
 
@@ -44,7 +44,8 @@ Changes to this page are made the same way as changes to the specification: a pu
 
 ## What 1.x promises
 
-- **No breaking change within 1.x.** A receiver written for any 1.x version keeps working with every later 1.x version. A minor version only adds optional fields, record types and values, see [Versioning](spec/README.md#versioning).
+- **No breaking change within 1.x.** A receiver written for any 1.x version keeps working with every later 1.x version: it reads every later 1.x payload as before. A minor version adds optional fields, record types and values, see [Versioning](spec/README.md#versioning).
+- **No requirement tightened without a reason that is written down.** A minor version adds or sharpens a requirement only where the known implementations already meet it, where it is about something that same version adds, or to fix a security problem, and then the changelog says so. Anything else that makes a conforming implementation stop conforming waits for 2.0. The exact rule is under [Requirements in a minor version](spec/README.md#requirements-in-a-minor-version).
 - **A 2.0 is announced at least 6 months before it is released**, in the [changelog](CHANGELOG.md), in an issue and in Discussions. No sender sends a 2.0 body before that release.
 - **A 1.x receiver stays correct when 2.0 exists.** A body without `protocol`, or with a `protocol` whose major version is `1`, stays a 1.x body for good. A 2.0 body says so in its `protocol` field, so a 1.x receiver recognises it and refuses it, and never reads it as something it is not (R11 and R16 in [Conformance](spec/README.md#conformance)).
 - **Security fixes for the latest 1.x.** A flaw in the design is fixed in the latest 1.x version, in a way that keeps existing receivers working wherever that is possible. [SECURITY.md](SECURITY.md) says how to report one.
@@ -53,10 +54,11 @@ Changes to this page are made the same way as changes to the specification: a pu
 
 The name is Life Dashboard Protocol, and it stays, also when other senders speak it and other people help to edit it.
 
-An implementation may say that it **speaks the Life Dashboard Protocol 1.x** when it passes the MUST cases of the [vectors](vectors/README.md):
+An implementation may say that it **speaks the Life Dashboard Protocol 1.x** when it conforms. What conforming is, and how it is shown, is defined in one place: [Receivers, forwarders and senders](spec/README.md#receivers-forwarders-and-senders) in the specification. This page does not define it again. What follows from that definition for the name:
 
-- A receiver: `vectors/check_receiver.py` at its default level passes against it, and its own tests compare what it stores with the `state` of the MUST cases for the part it keeps.
-- A sender: every body it sends validates against the [schema](schema/payload.schema.json), and it meets the sender MUSTs in [Conformance](spec/README.md#conformance).
+- **A receiver** may say it when every `must` case of the [vectors](vectors/README.md) passes on status and on what it stores: `vectors/check_receiver.py` with a `--state-command`. A run on status only does not give the right to say it.
+- **A sender** may say it when it meets the sender MUSTs, with `vectors/check_sender.py` and the [schema](schema/payload.schema.json) as the check.
+- **A forwarder**, which checks the signature and hands the payload on without storing it, is not a receiver. It says that it is a forwarder for the Life Dashboard Protocol, and the badge below is not for a forwarder by itself.
 
 Nobody has to ask first. The statement is the implementer's own: this project does not certify implementations. Take it down when the implementation stops passing.
 

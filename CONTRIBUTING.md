@@ -22,6 +22,8 @@ This repository is the source of truth for what a sender sends to a receiver: th
 
 The specification leads the apps: an app sends a new field only after a released version here describes it. Both apps hold this in CI. Their `docs/webhook-schema.json` is the schema of a release here, byte for byte, and their tests fail on any key the app sends that the schema does not declare. Where an app's own `docs/webhook.md` differs from this repository, this repository is right; please open an issue.
 
+The same holds for what an app sends. Where an app at a listed version sends something else than the specification says, that is a bug in the app, and the app is fixed. The exception is a text that is unclear or contradicts itself: that is fixed here, in a patch version ([Problems and changes](spec/README.md#problems-and-changes)).
+
 A sender by someone else follows the same order: the field is released here, then the sender sends it.
 
 1. **Here first.** A pull request here: the prose in `spec/`, the schema, a vector when a receiver has to do something new, and a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Then a release, as [RELEASING.md](RELEASING.md) describes. What counts as a patch, a minor or a major version is in [spec/README.md](spec/README.md#versioning).
@@ -41,12 +43,12 @@ python3 .github/scripts/check_docs.py
 (cd vectors/answers && sha256sum -c SHA256SUMS)
 pytest -q receivers/python
 (cd receivers/typescript && npm test)
-python3 vectors/check_receiver.py --level may --start "python3 receivers/python/receiver.py --host 127.0.0.1 --port {port} --db :memory:"
+python3 vectors/check_receiver.py --level may --start "python3 receivers/python/receiver.py --host 127.0.0.1 --port {port} --db {dir}/receiver.db" --state-command "python3 receivers/python/receiver.py --db {dir}/receiver.db --state"
 node examples/check_examples.mjs
 docker build -f examples/docker/Dockerfile -t life-dashboard-protocol-receiver .
 ```
 
-`check_docs.py` checks the relative links and headings in every Markdown file, validates the payload examples in `README.md` and `spec/` against the schema, and compares the version in the places [RELEASING.md](RELEASING.md) lists. An example that is not a 1.x payload gets `<!-- schema: skip -->` on the line before its fence. CI runs the same, and fails on an em or en dash in any file.
+`check_docs.py` checks the relative links and headings in every Markdown file, validates the payload examples in `README.md` and `spec/` against the schema, and compares the version in the places [RELEASING.md](RELEASING.md) lists. An example that is not a 1.x payload gets `<!-- schema: skip -->` on the line before its fence. The `check_receiver.py` line checks status and storage: without `--state-command` it checks status only, which does not show that a receiver conforms ([Receivers, forwarders and senders](spec/README.md#receivers-forwarders-and-senders)). CI runs the same, and fails on an em or en dash in any file.
 
 ## A receiver in another language
 
@@ -54,7 +56,7 @@ Welcome under `receivers/<language>/`, on these terms: one source file that a re
 
 ## An example for another tool
 
-Welcome under `examples/<tool>/`, next to the [Node-RED flow and the n8n workflow](examples/), on these terms: it takes the body as raw bytes and checks `X-Signature` over them before it parses anything, it answers `401` on a mismatch and hands only a verified payload on, it holds no secret, its README names the setting that keeps the raw body and the version of the tool it was run with, and it passes `vectors/check_receiver.py` in that tool. Where the logic is code that can run by itself, add it to `examples/check_examples.mjs`, so CI keeps it working.
+Welcome under `examples/<tool>/`, next to the [Node-RED flow and the n8n workflow](examples/), on these terms: it takes the body as raw bytes and checks `X-Signature` over them before it parses anything, it answers `401` on a mismatch and hands only a verified payload on, it holds no secret, its README names the setting that keeps the raw body and the version of the tool it was run with, and it passes `vectors/check_receiver.py` in that tool on status. Such an example stores nothing, so it is a forwarder and not a receiver, and its README says so ([Receivers, forwarders and senders](spec/README.md#receivers-forwarders-and-senders)). Where the logic is code that can run by itself, add it to `examples/check_examples.mjs`, so CI keeps it working.
 
 ## Style
 
