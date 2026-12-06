@@ -256,13 +256,13 @@ These inputs give exactly this link. The Android app's `PairingLinkTest`, the iO
 
 | Input | Value |
 |---|---|
-| `url` | `http://192.168.10.138:8123/api/webhook/` followed by 64 times `a` |
+| `url` | `http://192.168.1.20:8123/api/webhook/` followed by 64 times `a` |
 | `secret` | 64 times `b` |
 | `name` | `Home Assistant` |
 | `sources` | `health_connect`, `screen_time` |
 
 ```
-https://owen282000.github.io/life-dashboard-companion-app/pair#v=1&url=http%3A%2F%2F192.168.10.138%3A8123%2Fapi%2Fwebhook%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&secret=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&name=Home%20Assistant&sources=health_connect%2Cscreen_time
+https://owen282000.github.io/life-dashboard-companion-app/pair#v=1&url=http%3A%2F%2F192.168.1.20%3A8123%2Fapi%2Fwebhook%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&secret=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&name=Home%20Assistant&sources=health_connect%2Cscreen_time
 ```
 
 The integration and the Stack leave `sources` out, which the apps read as both sections.
