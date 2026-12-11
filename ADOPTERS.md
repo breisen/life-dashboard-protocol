@@ -9,6 +9,7 @@ A project is listed only by its own maintainer, or with the maintainer's consent
 | Project | Role | What it does with the data | Checked in CI | Since |
 |---|---|---|---|---|
 | [FitPath](https://github.com/LuckyTriple7/fitpath) | Receiver | A self-hosted weight loss app (PWA) that turns steps, workouts, weight and body fat from the phone into its own points, with deletions and backfill | The MUST cases of 1.3.0, status only: [tests/test_protocol.py](https://github.com/LuckyTriple7/fitpath/blob/main/tests/test_protocol.py) in [Tests und Image](https://github.com/LuckyTriple7/fitpath/actions/workflows/image.yml) | December 2026 |
+| [Sanguity](https://github.com/sanguity/sanguity) | Receiver | A self-hosted personal health record that keeps vitals, sleep, workouts, body measurements and glucose from either phone next to lab results, in charts and daily summaries, with an upload secret per profile and HRV from an iPhone (SDNN) kept apart from Android (RMSSD) | Not yet | December 2026 |
 | *Yours* | | | | |
 
 ## How to be listed
